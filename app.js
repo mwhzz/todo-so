@@ -34,7 +34,7 @@
     return el;
   }
   const PATHS = {
-    plus: "M12 5v14M5 12h14", check: "M6 12.5l4 4 8-9", up: "M12 19V5M6 11l6-6 6 6",
+    plus: "M12 5v14M5 12h14", check: "M6 12.5l4 4 8-9", down: "M6 9l6 6 6-6", up: "M12 19V5M6 11l6-6 6 6",
     clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2", edit: "M4 20h4L19 9l-4-4L4 16v4z",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
     logoLine: "M7.4 8.6h8.2", logoTick: "M10.6 18.4l5.4 5.4L24.6 8.6",
@@ -425,7 +425,7 @@
       h("section", { class: "hero" },
         h("div", { class: "login-head" }, logo(), langButton(() => showLogin(admin, nameIn.value))),
         h("h1", {}, admin ? L.adminTitle : L.clientTitle),
-        h("ol", { class: "stages" }, COLUMNS.map(k => h("li", {}, L.cols[k], h("small", {}, L.stages[k]))))),
+        h("ol", { class: "stages" }, COLUMNS.map(k => h("li", { class: k }, L.cols[k], h("small", {}, L.stages[k]))))),
       h("form", { class: "login-box", onsubmit: e => { e.preventDefault(); login(false); } },
         h("label", { for: "name" }, L.name), nameIn,
         h("label", { for: "pin" }, admin ? L.password : L.pin), pinIn,
@@ -481,11 +481,10 @@
             h("span", { class: "muted" }, L.left(num(data.tasks.filter(t => t.status !== "done" && inScope(t)).length))),
             h("button", { class: "new-pill", hidden: true, title: L.markSeen, "aria-label": L.markSeen,
               onclick: () => markSeen(data.tasks.map(t => t.id)) }, h("b", {}), icon("check"))),
-          h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask),
-          meter()),
+          h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
         pushBanner(), companyBar(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
-        h("div", { class: entered ? "board" : "board enter", onscroll: activeTab }))));
+        h("div", { class: "board", onscroll: activeTab }))));
     renderBoard();
     if (entered || !phone.matches) document.querySelector(".board").scrollLeft = scroll;
     else goTo(Math.max(0, COLUMNS.findIndex(k => visible(k).length)));   // ফোনে প্রথম যে কলামে কাজ আছে
@@ -574,14 +573,6 @@
     document.querySelectorAll(".tabs button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === at)));
   }
 
-  // কোন ধাপে কয়টা কাজ, এক নজরে (সংখ্যাগুলো কলামেও লেখা থাকে)
-  function meter() {
-    return h("div", { class: "meter", "aria-hidden": "true" }, COLUMNS.map(k => {
-      const n = data.tasks.filter(t => t.status === k && inScope(t)).length;
-      return n > 0 && h("i", { class: k, style: `flex-grow:${n}` });
-    }));
-  }
-
   function sidebar() {
     const row = (id, name, extra) => h("div", { class: "side-row" + (filter === id ? " on" : "") },
       h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; company = null; render(); } },
@@ -605,7 +596,7 @@
       const label = L.cols[key];
       const all = visible(key), long = key === "done" && !query && all.length > DONE_SHOWN;
       const tasks = long && !allDone ? all.slice(0, DONE_SHOWN) : all;
-      const list = h("div", { class: "cards" }, tasks.map((t, i) => card(t, tasks[i - 1], i)),
+      const list = h("div", { class: "cards" }, tasks.map((t, i) => card(t, tasks[i - 1])),
         !tasks.length && h("p", { class: "empty" }, query ? L.notFound : L.empty[key]));
       const col = h("section", { class: "col " + key, "aria-label": label },
         h("h2", {}, h("i", { class: "dot" }), label, h("span", { class: "count" }, num(all.length))), list,
@@ -806,7 +797,7 @@
     const fresh = newTasks(), of = new Map(fresh.map(t => [t.id, whatsNew(t)]));
     document.querySelectorAll(".card").forEach(c => {
       const why = of.get(c.dataset.id), b = c.querySelector(".fresh-tag");
-      b.hidden = !why; b.textContent = why ? L.fresh[why] : "";
+      b.hidden = !why; b.dataset.why = why || ""; b.title = b.textContent = why ? L.fresh[why] : "";
     });
     document.querySelectorAll("[data-new-of]").forEach(el =>
       el.classList.toggle("has-new", fresh.some(t => !el.dataset.newOf || t.owner_id === el.dataset.newOf)));
@@ -848,12 +839,12 @@
     h("span", {}, linkify(s.title)),
     remove && h("button", { type: "button", class: "icon-btn small", title: L.removeSub, "aria-label": `${L.removeSub}: ${s.title}`, onclick: remove }, icon("close")));
 
-  function card(t, prev, i) {
+  function card(t, prev) {
     const { admin } = data.me, done = t.status === "done";
     const canEdit = editable(t);
     const today = isoDay();
     const late = t.due && !done && t.due < today;
-    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, style: `--i:${Math.min(i, 8)}`, draggable: admin && !coarse ? "true" : null,
+    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, draggable: admin && !coarse ? "true" : null,
       onclick: e => { if (!e.target.closest("button, select, a")) detailDialog(t.id); } },
       admin
         ? h("button", { class: "tick", title: L.setStatus, "aria-label": `${t.title}: ${L.setStatus}`, "aria-haspopup": "menu",
@@ -867,16 +858,16 @@
           h("button", { class: "shot", title: L.openImage, "aria-label": `${t.title}: ${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) },
             thumbImg(id), n === 2 && t.images.length > 3 && h("span", {}, "+" + num(t.images.length - 3))))),
         h("div", { class: "meta" },
-          companyTag(t),
-          admin && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), ownerName(t.owner_id)),
+          !company && companyTag(t),
           t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
           dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
           t.subs?.length > 0 && h("button", { class: "talk sub-count", title: L.subs, "aria-label": `${t.title}: ${L.subs} ${subCount(t.subs)}`, onclick: () => detailDialog(t.id) },
             h("i", { class: "prog" }, h("i", { style: `width:${100 * t.subs.filter(s => s.done).length / t.subs.length}%` })), subCount(t.subs)),
-          t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id, [], true) }, icon("chat"), num(t.comments))),
+          t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id, [], true) }, icon("chat"), num(t.comments)),
+          // এক ক্লায়েন্টের বোর্ডে নাম বারবার লেখার মানে নেই; কোম্পানির নাম থাকলে শুধু মুখ
+          admin && !filter && data.tasks.some(x => x.owner_id !== t.owner_id) && h("span", { class: "owner" + (companyOf(t.company_id) ? " face" : ""), title: ownerName(t.owner_id) },
+            avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), h("span", {}, ownerName(t.owner_id)))),
         canEdit && h("div", { class: "tools" },
-          admin && h("select", { "aria-label": `${t.title}: ${L.moveTo}`, onchange: e => move(t.id, e.target.value) },
-            COLUMNS.map(k => h("option", { value: k, selected: k === t.status }, L.cols[k]))),
           admin && prev && !done && h("button", { class: "icon-btn small", title: L.moveUp, "aria-label": `${t.title}: ${L.moveUp}`,
             onclick: () => move(t.id, t.status, prev.id) }, icon("up")),
           h("button", { class: "icon-btn small", title: L.edit, "aria-label": `${t.title}: ${L.edit}`, onclick: () => taskDialog(t) }, icon("edit")))));
@@ -1106,8 +1097,14 @@
     text.value = localStorage.getItem(DRAFT + id) || "";
 
     const owner = data.me.admin && ownerName(t.owner_id);
+    // অ্যাডমিন কাজ খুলে রেখেই ধাপ বদলাতে পারে
+    const stageTag = h(data.me.admin ? "button" : "span", { type: data.me.admin ? "button" : null, title: data.me.admin ? L.setStatus : null, "aria-haspopup": data.me.admin ? "menu" : null,
+      onclick: data.me.admin ? () => optionMenu(stageTag, { id: "stage-" + id, title: t.title, find: () => stageTag, now: t.status,
+        options: COLUMNS.map(k => [k, k, L.cols[k]]), pick: k => { move(id, k); t = task() || t; drawStage(); stageTag.focus({ preventScroll: true }); } }) : null });
+    const drawStage = () => { stageTag.className = "stage-tag " + t.status; stageTag.replaceChildren(h("i", { class: "dot" }), L.cols[t.status], data.me.admin ? icon("down") : ""); };
+    drawStage();
     const body = h("div", { class: "fields" },
-      h("div", { class: "meta" }, h("span", { class: "stage-tag " + t.status }, h("i", { class: "dot" }), L.cols[t.status]),
+      h("div", { class: "meta" }, stageTag,
         companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
         t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
       t.details && h("div", { class: "details full" }, rich(t.details)),
