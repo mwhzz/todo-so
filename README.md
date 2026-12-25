@@ -23,6 +23,11 @@
 2. **Settings → Pages → Deploy from a branch → main / (root) → Save**।
 3. কয়েক মিনিট পর যে লিংক আসবে সেটাই ক্লায়েন্টদের পাঠান।
 
+## ফোনে অ্যাপ হিসেবে
+- **Android (Chrome):** লিংক খুলে **Install app** চাপুন।
+- **iPhone:** Safari তে লিংক খুলে Share → **Add to Home Screen**।
+- অ্যাপের নাম `manifest.webmanifest` এ, আইকন `icons/` ফোল্ডারে।
+
 ## জেনে রাখুন
 - অ্যাডমিন লগইন: লগইন পেজের নিচে "I'm the admin"।
 - সাইট ডিফল্টে ইংরেজি। উপরের "বাংলা" বাটনে বাংলা হয়; লেখা বদলাতে চাইলে `i18n.js`।

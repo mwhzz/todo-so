@@ -36,6 +36,7 @@
     plus: "M12 5v14M5 12h14", check: "M6 12.5l4 4 8-9", up: "M12 19V5M6 11l6-6 6 6",
     clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2", edit: "M4 20h4L19 9l-4-4L4 16v4z",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
+    download: "M12 4v11M7 11l5 5 5-5M5 20h14",
     close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4",
   };
@@ -119,6 +120,30 @@
     } }, L.other);
   }
 
+  // ---------- install (PWA) ----------
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  // iPhone/iPad নিজে থেকে install prompt দেয় না, তাই নিয়মটা দেখাই (iPad নিজেকে Mac বলে পরিচয় দেয়)
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  let installPrompt = null;
+  const canInstall = () => !standalone && (ios || !!installPrompt);
+  const syncInstall = () => document.querySelectorAll(".install").forEach(b => b.hidden = !canInstall());
+  function installButton(compact) {
+    return h("button", { type: "button", class: "install " + (compact ? "icon-btn" : "btn"), title: L.install, "aria-label": L.install,
+      hidden: !canInstall(), onclick: async () => {
+        if (!installPrompt) return iosDialog();
+        const p = installPrompt; installPrompt = null;   // একটা prompt একবারই ব্যবহার করা যায়
+        await p.prompt(); syncInstall();
+      } }, icon("download"), !compact && L.install);
+  }
+  function iosDialog() {
+    const d = openDialog(h("h2", {}, L.iosTitle), h("ol", { class: "steps" }, L.iosSteps.map(s => h("li", {}, s))),
+      h("div", { class: "actions" }, h("button", { class: "btn primary", onclick: () => d.close() }, L.close)));
+  }
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; syncInstall(); });
+  addEventListener("appinstalled", () => { installPrompt = null; syncInstall(); });
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http"))
+    navigator.serviceWorker.register("sw.js").catch(e => console.warn("service worker", e));
+
   // ---------- login ----------
   function showLogin(admin = false, name = "") {
     const error = h("p", { class: "error", role: "alert" });
@@ -158,7 +183,8 @@
         DEMO && h("p", { class: "demo-note" }, admin
           ? L.demoAdmin : L.demoClient),
         h("button", { type: "button", class: "link", onclick: () => showLogin(!admin, nameIn.value) },
-          admin ? L.asClient : L.asAdmin))));
+          admin ? L.asClient : L.asAdmin),
+        installButton())));
     nameIn.focus();
   }
 
@@ -188,7 +214,7 @@
         h("header", { class: "top" },
           !me.admin && logo(),
           h("div", { class: "search" }, icon("search"), search),
-          langButton(render),
+          installButton(true), langButton(render),
           h("span", { class: "who" }, me.name),
           h("button", { class: "icon-btn", title: L.signOut, "aria-label": L.signOut,
             onclick: async () => { await rpc("todo_logout"); signedOut(); } }, icon("out"))),
