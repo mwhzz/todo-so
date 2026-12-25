@@ -54,6 +54,61 @@
   }
   const linkify = text => text.split(/(https?:\/\/[^\s<>"]+)/g).map((part, i) =>
     i % 2 ? h("a", { href: part, target: "_blank", rel: "noopener noreferrer" }, part) : part);
+  // "• " দিয়ে শুরু লাইনগুলো আসল লিস্ট হিসেবে দেখায়, বাকিটা যেমন লেখা তেমনই
+  const BULLET = "• ", isItem = /^\s*[•*-]\s+/, emptyItem = /^\s*•\s*$/;
+  function rich(text) {
+    const out = [];
+    let ul = null, plain = [];
+    const flush = () => { if (plain.join("").trim()) out.push(h("p", {}, linkify(plain.join("\n").trim()))); plain = []; };
+    for (const line of text.split("\n")) {
+      if (isItem.test(line)) {
+        if (!ul) { flush(); out.push(ul = h("ul", {})); }
+        ul.append(h("li", {}, linkify(line.replace(isItem, ""))));
+      } else { ul = null; plain.push(line); }
+    }
+    flush();
+    return out;
+  }
+  // লেখার ঘরে লিস্ট: Enter চাপলে নতুন পয়েন্ট, ফাঁকা পয়েন্টে Enter চাপলে লিস্ট শেষ
+  function listArea(el) {
+    let on = el.value.trim() ? el.value.split("\n").some(l => isItem.test(l)) : localStorage.getItem("todo-list") !== "off", length = el.value.length;
+    const btn = h("button", { type: "button", class: "list-btn", title: L.listMode, onclick: () => {
+      on = !on; localStorage.setItem("todo-list", on ? "on" : "off");
+      el.value = clean().split("\n").map(l => !l.trim() ? l : on ? BULLET + l.replace(isItem, "") : l.replace(isItem, "")).join("\n");
+      draw(); el.focus();
+    } }, icon("list"), L.listMode);
+    const draw = () => { btn.setAttribute("aria-pressed", String(on)); length = el.value.length; };
+    const clean = () => el.value.split("\n").filter(l => !emptyItem.test(l)).join("\n").trim();
+    const put = text => {                 // execCommand এ লিখলে Ctrl+Z ঠিকমতো কাজ করে
+      if (!document.execCommand(text ? "insertText" : "delete", false, text)) el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+    };
+    const start = () => { if (on && !el.value) { el.value = BULLET; el.setSelectionRange(2, 2); } length = el.value.length; };
+    el.addEventListener("focus", start);
+    el.addEventListener("blur", () => { if (emptyItem.test(el.value)) el.value = ""; length = el.value.length; });
+    let busy = false;
+    el.addEventListener("input", e => {
+      if (busy || e.isComposing) return;
+      const at = el.selectionStart, typed = /^insert(LineBreak|Paragraph)$/.test(e.inputType) || el.value.length === length + 1;
+      if (on && typed && el.value[at - 1] === "\n") {
+        const from = el.value.lastIndexOf("\n", at - 2) + 1, before = el.value.slice(from, at - 1);
+        busy = true;
+        if (emptyItem.test(before)) { el.setSelectionRange(from, at); put(""); }
+        else if (isItem.test(before)) put(BULLET);
+        busy = false;
+      }
+      start();
+    });
+    el.addEventListener("paste", e => {
+      const lines = (e.clipboardData?.getData("text/plain") || "").split(/\r?\n/).filter(l => l.trim());
+      if (!on || lines.length < 2) return;
+      e.preventDefault();
+      const line = el.value.slice(0, el.selectionStart).split("\n").pop();
+      busy = true; put((line.trim() ? "" : BULLET) + lines.map(l => l.trim().replace(isItem, "")).join("\n" + BULLET)); busy = false;
+      length = el.value.length;
+    });
+    draw();
+    return { btn, clean };
+  }
   // একটা কাজের লাইন আর তার পাশ দিয়ে ওঠা টিক, মিলে "T"। একই আঁকা icons/ আর favicon এও আছে
   function logo() {
     const line = icon("logoLine"), tick = line.firstChild.cloneNode();
@@ -766,7 +821,7 @@
       h("div", { class: "body" },
         h("span", { class: "fresh-tag", hidden: true }),
         h("h3", {}, h("button", { class: "open", title: L.openTask, onclick: () => detailDialog(t.id) }, t.title)),
-        t.details && h("p", { class: "details clamp" }, linkify(t.details)),
+        t.details && h("div", { class: "details clamp" }, rich(t.details)),
         t.images?.length > 0 && h("div", { class: "shots n" + Math.min(t.images.length, 3) }, t.images.slice(0, 3).map((id, n) =>
           h("button", { class: "shot", title: L.openImage, "aria-label": `${t.title}: ${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) },
             thumbImg(id), n === 2 && t.images.length > 3 && h("span", {}, "+" + num(t.images.length - 3))))),
@@ -904,7 +959,7 @@
       h("div", { class: "meta" }, h("span", { class: "stage-tag " + t.status }, h("i", { class: "dot" }), L.cols[t.status]),
         companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
         t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
-      t.details && h("p", { class: "details full" }, linkify(t.details)),
+      t.details && h("div", { class: "details full" }, rich(t.details)),
       data.subs && h("div", { class: "field" }, subHead, subList, subNew.row),
       data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, pics),
       data.comments && h("div", { class: "field" }, h("h3", {}, L.comments), talk));
@@ -997,6 +1052,7 @@
     const admin = data.me.admin, early = !t || t.status === "list" || t.status === "high";
     const title = h("input", { id: "t-title", class: "t-title", required: true, maxlength: 200, autocomplete: "off", value: t?.title || "", placeholder: L.titlePh });
     const details = h("textarea", { id: "t-details", rows: 4, maxlength: 4000, placeholder: L.detailsPh, value: t?.details || "" });
+    const list = listArea(details);
     const optional = () => h("small", {}, L.optional);
 
     const due = h("input", { id: "t-due", type: "date", value: t?.due || "", oninput: () => syncDue() });
@@ -1077,7 +1133,7 @@
       };
       save.disabled = true; mine.clear();
       const ok = await (async () => {
-        const res = await step("todo_save", { p_id: taskId, p_title: title.value, p_details: details.value,
+        const res = await step("todo_save", { p_id: taskId, p_title: title.value, p_details: list.clean(),
           p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null,
           ...(data.companies && { p_company: co.value || null }) });
         if (!res) return false;
@@ -1114,7 +1170,7 @@
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
         owner && h("div", { class: "field" }, h("label", { for: "t-owner" }, L.owner), owner), coField,
-        h("div", { class: "field" }, h("label", { for: "t-details" }, L.details, optional()), details),
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", { for: "t-details" }, L.details, optional()), list.btn), details),
         data.subs && !t && h("div", { class: "field" }, h("label", { for: "sub-new" }, L.subs, optional()), subList, subNew.row),
         data.images && h("div", { class: "field" }, h("label", { for: "t-files" }, L.images, optional()), picker, grid),
         early && h("fieldset", { class: "field" }, h("legend", {}, L.priority),
@@ -1131,7 +1187,7 @@
         } }, L.del),
         h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
-    const state = () => JSON.stringify([title.value.trim(), details.value.trim(), due.value, prio.checked, co.value, subs, subNew.input.value.trim(), shots.map(s => s.id || "new"), removed]);
+    const state = () => JSON.stringify([title.value.trim(), list.clean(), due.value, prio.checked, co.value, subs, subNew.input.value.trim(), shots.map(s => s.id || "new"), removed]);
     const clean = state();
     guard(d, () => state() !== clean, () => save.disabled);
     if (data.images) d.addFiles = addFiles;
