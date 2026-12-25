@@ -56,12 +56,12 @@ window.demoRpc = (() => {
       todo_logout() { delete db.sessions[a.p_token]; return { ok: true }; },
       todo_board() {
         return {
-          images: true, comments: true, photos: true, subs: true,
+          images: true, comments: true, photos: true, subs: true, chat: true, storage: me.admin ? localStorage.getItem(KEY)?.length || 0 : null,
           me: { id: me.id, name: me.name, admin: !!me.admin, photo_id: me.photo_id || null },
           clients: me.admin ? db.users.filter(u => !u.admin).map(u => ({ id: u.id, name: u.name, photo_id: u.photo_id || null, locked: false })) : [],
           companies: db.companies.filter(c => me.admin || c.owner_id === me.id).map(({ logo, ...c }) => c),
           tasks: db.tasks.filter(t => me.admin || t.owner_id === me.id)
-            .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id).map(i => i.id),
+            .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id && !i.comment_id).map(i => i.id),
               subs: db.subs.filter(s => s.task_id === t.id),
               comments: db.comments.filter(c => c.task_id === t.id).length,
               last_by: db.comments.filter(c => c.task_id === t.id).at(-1)?.author_id || null })),
@@ -97,7 +97,7 @@ window.demoRpc = (() => {
       todo_image_add() {
         const t = db.tasks.find(x => x.id === a.p_task);
         if (!t || !(me.admin || t.owner_id === me.id)) return err("not_allowed");
-        if (db.images.filter(i => i.task_id === t.id).length >= 10) return err("too_many_images");
+        if (db.images.filter(i => i.task_id === t.id && !i.comment_id).length >= 10) return err("too_many_images");
         const id = uid();
         db.images.push({ id, task_id: t.id, data: a.p_data, thumb: a.p_thumb });
         return { ok: true, id };
@@ -139,15 +139,26 @@ window.demoRpc = (() => {
       },
       todo_sub_delete() { db.subs = db.subs.filter(s => s.id !== a.p_id); return { ok: true }; },
       todo_comment_list() {
-        return { comments: db.comments.filter(c => c.task_id === a.p_task)
-          .map(c => { const u = db.users.find(u => u.id === c.author_id); return { ...c, name: u?.name || "", photo_id: u?.photo_id || null }; }) };
+        const seen = (db.seen ||= {})[a.p_task] ||= {};
+        seen[me.id] = new Date().toISOString();
+        return { seen: Object.entries(seen).filter(([u]) => u !== me.id).map(x => x[1]).sort().at(-1) || null, comments: db.comments.filter(c => c.task_id === a.p_task)
+          .map(c => { const u = db.users.find(u => u.id === c.author_id); return { ...c, name: u?.name || "", photo_id: u?.photo_id || null, image: db.images.find(i => i.comment_id === c.id)?.id || null }; }) };
       },
       todo_comment_add() {
-        if (!a.p_body.trim()) return err("bad_comment");
-        db.comments.push({ id: uid(), task_id: a.p_task, author_id: me.id, body: a.p_body.trim(), created_at: new Date().toISOString() });
+        if (!a.p_body.trim() && !a.p_data) return err("bad_comment");
+        const cid = uid();
+        if (a.p_data) db.images.push({ id: uid(), task_id: a.p_task, comment_id: cid, data: a.p_data, thumb: a.p_thumb });
+        db.comments.push({ id: cid, task_id: a.p_task, author_id: me.id, body: a.p_body.trim(), created_at: new Date().toISOString() });
         return { ok: true };
       },
-      todo_comment_delete() { db.comments = db.comments.filter(c => c.id !== a.p_id || c.author_id !== me.id); return { ok: true }; },
+      todo_comment_edit() {
+        const c = db.comments.find(c => c.id === a.p_id && c.author_id === me.id);
+        if (!c) return err("not_allowed");
+        if (!a.p_body.trim() && !db.images.some(i => i.comment_id === c.id)) return err("bad_comment");
+        Object.assign(c, { body: a.p_body.trim(), edited: true });
+        return { ok: true };
+      },
+      todo_comment_delete() { db.images = db.images.filter(i => i.comment_id !== a.p_id); db.comments = db.comments.filter(c => c.id !== a.p_id || c.author_id !== me.id); return { ok: true }; },
       todo_set_pin() {
         if (me.admin ? a.p_new.length < 10 : !/^\d{3,4}$/.test(a.p_new)) return err(me.admin ? "bad_password" : "bad_pin");
         if (me.secret !== a.p_old) return err("wrong_pin");

@@ -2,6 +2,7 @@
   "use strict";
   const { APP_NAME, SUPABASE_URL, SUPABASE_KEY } = window.CONFIG;
   const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
+  const DRAFT = "todo-draft-";             // না পাঠানো কমেন্ট, এই ডিভাইসেই থাকে
   const TOKEN = DEMO ? "todo-demo-token" : "todo-token";
   const COLUMNS = ["list", "high", "doing", "done"];
   let lang = localStorage.getItem("todo-lang") === "bn" ? "bn" : "en";
@@ -41,6 +42,7 @@
     bell: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15zM10 21h4",
     chat: "M5 5h14a1 1 0 011 1v9a1 1 0 01-1 1h-7l-5 4v-4H5a1 1 0 01-1-1V6a1 1 0 011-1z",
     image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7",
+    trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5",
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
     close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4",
@@ -167,6 +169,7 @@
   }
   function signedOut() {
     version++; localStorage.removeItem(TOKEN);
+    Object.keys(localStorage).filter(k => k.startsWith(DRAFT)).forEach(k => localStorage.removeItem(k));
     thumbs.clear(); full.clear(); wanted.clear(); loading.clear(); markDrop(null);
     data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; company = null; query = ""; allDone = false;
     document.title = APP_NAME; navigator.clearAppBadge?.().catch(() => {});
@@ -206,11 +209,12 @@
         if (!out.startsWith(JPEG)) throw new Error("encode failed");
         return out.slice(JPEG.length);
       };
+      // সার্ভারে জায়গা মোট ৫০০ MB, তাই একটা ছবি প্রায় ৩০০ KB এর মধ্যে রাখি।
       // মোট pixel ধরে সীমা, তাই লম্বা স্ক্রিনশটের লেখাও পড়া যায়
-      let scale = Math.min(1, Math.sqrt(4e6 / (w * hgt)), 6000 / Math.max(w, hgt)), out = draw(scale, .86);
-      for (let i = 0; out.length > 1.2e6 && i < 6; i++) out = draw(scale *= .8, .78);
-      let small = Math.min(1, 420 / Math.min(w, hgt), 900 / Math.max(w, hgt)), thumb = draw(small, .72);
-      for (let i = 0; thumb.length > 8e4 && i < 6; i++) thumb = draw(small *= .75, .65);
+      let scale = Math.min(1, Math.sqrt(2.2e6 / (w * hgt)), 5000 / Math.max(w, hgt)), out = draw(scale, .78);
+      for (let i = 0; out.length > 4.2e5 && i < 7; i++) out = draw(scale *= .88, .7);
+      let small = Math.min(1, 360 / Math.min(w, hgt), 760 / Math.max(w, hgt)), thumb = draw(small, .66);
+      for (let i = 0; thumb.length > 5.5e4 && i < 6; i++) thumb = draw(small *= .8, .6);
       return { data: out, thumb };
     } finally { URL.revokeObjectURL(url); }
   }
@@ -225,7 +229,7 @@
       if (!w || !t) throw new Error("empty image");
       g.fillStyle = "#fff"; g.fillRect(0, 0, side, side);
       g.drawImage(img, (side - w * k) / 2, (side - t * k) / 2, w * k, t * k);
-      const out = c.toDataURL("image/jpeg", .88);
+      const out = c.toDataURL("image/jpeg", .8);
       if (!out.startsWith(JPEG)) throw new Error("encode failed");
       return out.slice(JPEG.length);
     } finally { URL.revokeObjectURL(url); }
@@ -386,7 +390,7 @@
   navigator.serviceWorker?.addEventListener("message", e => {
     if (!data || dragId) return;
     if (e.data?.type === "open") { pending = e.data.task; refresh(true); }
-    if (e.data?.type === "refresh" && !topDialog()) refresh(true);
+    if (e.data?.type === "refresh") { if (topDialog()) topDialog().reload?.(); else refresh(true); }
   });
 
   // ---------- login ----------
@@ -735,7 +739,7 @@
       if (menu.contains(e.target)) return;
       if (btn.contains(e.target)) {
         pressed = id;
-        for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => setTimeout(() => pressed = null, 60), { once: true });
+        for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => setTimeout(() => pressed = null, 400), { once: true });
       }
       menu.close();
     };
@@ -869,7 +873,7 @@
           dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
           t.subs?.length > 0 && h("button", { class: "talk sub-count", title: L.subs, "aria-label": `${t.title}: ${L.subs} ${subCount(t.subs)}`, onclick: () => detailDialog(t.id) },
             h("i", { class: "prog" }, h("i", { style: `width:${100 * t.subs.filter(s => s.done).length / t.subs.length}%` })), subCount(t.subs)),
-          t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id) }, icon("chat"), num(t.comments))),
+          t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id, [], true) }, icon("chat"), num(t.comments))),
         canEdit && h("div", { class: "tools" },
           admin && h("select", { "aria-label": `${t.title}: ${L.moveTo}`, onchange: e => move(t.id, e.target.value) },
             COLUMNS.map(k => h("option", { value: k, selected: k === t.status }, L.cols[k]))),
@@ -903,31 +907,46 @@
   addEventListener("beforeunload", e => { if ([...document.querySelectorAll("dialog")].some(d => d.dirty?.())) e.preventDefault(); });
 
   // কাজের পুরোটা: বিবরণ, ছবি আর কমেন্ট
-  function detailDialog(id, files = []) {
+  function detailDialog(id, files = [], toTalk = false) {
     const task = () => data?.tasks.find(x => x.id === id);
     let t = task(), changed = false, sending = false, last = "";
     if (!t) return;
+    const readUpTo = seen?.[id]?.[1] ?? null;      // আগেরবার পর্যন্ত কয়টা কমেন্ট দেখা ছিল
     markSeen([id]);
-    const pics = h("div", { class: "shots-edit" }), talk = h("div", { class: "talks", "aria-live": "polite" });
+    const pics = h("div"), talkHead = h("h3", {}, L.comments), talk = h("div", { class: "talks", "aria-live": "polite" });
     const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "d-files",
       onchange: () => { const f = [...picker.files]; picker.value = ""; addFiles(f); } });
-    const text = h("textarea", { id: "d-comment", rows: 2, maxlength: 2000, placeholder: L.commentPh, "aria-label": L.commentPh });
-    const send = h("button", { class: "btn primary" }, L.send);
+    const text = h("textarea", { id: "d-comment", rows: 1, maxlength: 2000, placeholder: L.commentPh, "aria-label": L.commentPh });
+    const send = h("button", { class: "primary", title: L.send, "aria-label": L.send }, icon("up"));
     const canAdd = data.images && (editable(t) || data.comments);
 
+    // ওঠার সময়ও ছবিটা দেখা যায়, ওপরে ঘুরন্ত চিহ্নসহ
+    let rising = [];
+    const picHead = h("div", { class: "label-row" });
     const drawPics = () => {
-      pics.replaceChildren(...(t.images || []).map((pic, n) => h("button", { type: "button", class: "shot", title: L.openImage,
-        "aria-label": `${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) }, thumbImg(pic))),
-        canAdd && (t.images || []).length < MAX_IMAGES ? h("button", { type: "button", class: "drop small", title: L.addImage, "aria-label": L.addImage, onclick: () => picker.click() }, icon("image")) : "");
+      const ids = t.images || [], total = ids.length + rising.length;
+      picHead.replaceChildren(h("h3", {}, L.images, total ? h("small", {}, num(total)) : ""),
+        canAdd && total < MAX_IMAGES ? h("button", { type: "button", class: "list-btn", onclick: () => picker.click() }, icon("plus"), L.addImage) : "");
+      pics.className = "shots-edit gallery n" + Math.min(total, 3);
+      pics.replaceChildren(...ids.map((pic, n) => h("button", { type: "button", class: "shot", title: L.openImage,
+        "aria-label": `${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n, () => { t = task() || t; if (d.open) drawPics(); }) }, thumbImg(pic))),
+        ...rising.map(s => h("div", { class: "shot rising", role: "status", "aria-label": L.uploadingOne }, h("img", { src: JPEG + s.thumb, alt: "", draggable: "false" }))));
     };
     async function addFiles(list) {
+      const ready = [];
       for (const f of list) {
-        let s;
-        try { s = await shrink(f); } catch (e) { console.warn("image", e); toast(L.errors.bad_image); continue; }
+        if ((t.images || []).length + rising.length >= MAX_IMAGES) { toast(L.errors.too_many_images); break; }
+        try { const s = await shrink(f); rising.push(s); ready.push(s); drawPics(); } catch (e) { console.warn("image", e); toast(L.errors.bad_image); }
+      }
+      if (ready.length) pics.lastElementChild.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      for (const s of ready) {
         mine.add(id);
-        const res = await act("todo_image_add", { p_task: id, p_data: s.data, p_thumb: s.thumb }, L.imageAdded);
-        if (res.error || !d.open) break;
-        t = task() || t; drawPics();
+        const res = await act("todo_image_add", { p_task: id, p_data: s.data, p_thumb: s.thumb });
+        if (res.id) thumbs.set(res.id, s.thumb);
+        rising = rising.filter(x => x !== s);
+        if (!data) return;
+        t = task() || t; if (d.open) drawPics();
+        if (res.error) { rising = rising.filter(x => !ready.includes(x)); if (d.open) drawPics(); break; }
       }
     }
     // সাব-কাজ: যোগ সবাই করতে পারে, টিক দেয় অ্যাডমিন
@@ -960,39 +979,131 @@
       syncSubs();
       return !res.error;
     });
-    const when = iso => new Date(iso).toLocaleString(L.locale, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const clock = iso => new Date(iso).toLocaleTimeString(L.locale, { hour: "numeric", minute: "2-digit" });
+    const dayOf = iso => { const x = new Date(iso); return isoDay(Math.round((new Date(x).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5)); };
+    const dayName = day => day === isoDay() ? L.today : day === isoDay(-1) ? L.yesterday : dayText(day);
+    // একজনের পরপর কমেন্ট একসাথে থাকে: নাম শুরুতে একবার, ছবি আর সময় শেষে একবার
+    let fresh = null;                     // খোলার সময় যেটা থেকে নতুন, তার ওপরে দাগ
+    function drawTalk(list, seenAt) {
+      const near = (a, b) => a && b && a.author_id === b.author_id && b.id !== fresh && dayOf(a.created_at) === dayOf(b.created_at) && Math.abs(new Date(a.created_at) - new Date(b.created_at)) < 3e5;
+      const shown = list.filter(c => c.image).map(c => c.image), lastMine = list.findLast(c => c.author_id === data.me.id);
+      const act = (name, label, run) => h("button", { type: "button", title: label, "aria-label": label, onclick: e => { e.stopPropagation(); run(); } }, icon(name));
+      talk.replaceChildren(...list.flatMap((c, i) => {
+        const me = c.author_id === data.me.id, day = dayOf(c.created_at), top = !near(list[i - 1], c), end = !list[i + 1] || !near(c, list[i + 1]);
+        const status = c === lastMine && t.owner_id !== (data.me.admin ? data.me.id : null) && data.chat ? (seenAt && new Date(seenAt) >= new Date(c.created_at) ? L.seenBy : L.sent) : "";
+        const foot = [c.edited && L.edited, end && clock(c.created_at), status].filter(Boolean).join(" · ");
+        const row = h("div", { class: "say" + (me ? " me" : "") + (top ? " lead" : "") + (end ? " end" : "") },
+          !me && (end ? avatar(c.author_id, c.name, c.photo_id) : h("span", { class: "gap" })),
+          h("div", { class: "msg" }, !me && top && h("b", {}, c.name),
+            h("div", { class: "bubble" + (c.image ? " has-pic" : "") },
+              c.image && h("button", { type: "button", class: "pic", title: L.openImage, "aria-label": L.openImage,
+                onclick: () => lightbox({ ...t, images: shown, chat: true }, shown.indexOf(c.image)) }, thumbImg(c.image)),
+              c.body && h("p", {}, linkify(c.body)),
+              me && h("span", { class: "acts" },
+                data.chat && act("edit", L.editComment, () => startEdit(c)),
+                act("trash", L.deleteComment, async () => {
+                  if (!confirm(L.confirmComment)) return;
+                  const r = await rpc("todo_comment_delete", { p_id: c.id });
+                  if (r.error) toast(message(r)); if (editing?.id === c.id) stopEdit(); changed = true; load();
+                }))),
+            foot && h("small", {}, foot)));
+        // ফোনে hover নেই, তাই নিজের কমেন্টে চাপলে এডিট আর মোছার চিহ্ন আসে
+        if (me) row.addEventListener("click", e => { if (!e.target.closest("a, button")) { const on = row.classList.contains("open"); talk.querySelector(".open")?.classList.remove("open"); row.classList.toggle("open", !on); } });
+        return [i && dayOf(list[i - 1].created_at) === day ? "" : h("div", { class: "day" }, h("span", {}, dayName(day))),
+          c.id === fresh ? h("div", { class: "day unread" }, h("span", {}, L.newBelow)) : "", row];
+      }), ...(list.length ? [] : [h("div", { class: "talk-empty" }, icon("chat"), h("p", {}, L.noComments))]));
+    }
+
+    // ---- লেখার ঘর: ছবি, এডিট, জমা থাকা লেখা
+    let clips = [], editing = null;
+    const extra = h("div", { class: "extra" }), atEnd = () => body.scrollHeight - body.scrollTop - body.clientHeight < 90;
+    const jump = h("button", { type: "button", class: "jump", hidden: true, onclick: () => { body.scrollTo({ top: body.scrollHeight, behavior: "smooth" }); jump.hidden = true; } }, L.jump);
+    const clipPicker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "d-clips",
+      onchange: () => { const f = [...clipPicker.files]; clipPicker.value = ""; attach(f); } });
+    const drawExtra = () => {
+      send.classList.toggle("ready", clips.length > 0);
+      extra.replaceChildren(...(editing ? [h("div", { class: "edit-note" }, icon("edit"), h("span", {}, L.editing), h("button", { type: "button", title: L.cancel, "aria-label": L.cancel, onclick: stopEdit }, icon("close")))] : []),
+        ...clips.map(s => h("div", { class: "clip" }, h("img", { src: JPEG + s.thumb, alt: "", draggable: "false" }),
+          h("button", { type: "button", title: L.removeImage, "aria-label": L.removeImage, onclick: () => { clips = clips.filter(x => x !== s); drawExtra(); text.focus(); } }, icon("close")))));
+    };
+    async function attach(files) {
+      if (editing) stopEdit();
+      for (const f of files) {
+        if (clips.length >= MAX_IMAGES) { toast(L.errors.too_many_images); break; }
+        try { clips.push(await shrink(f)); drawExtra(); } catch (e) { console.warn("image", e); toast(L.errors.bad_image); }
+      }
+      text.focus();
+    }
+    const draft = v => { if (v.trim()) localStorage.setItem(DRAFT + id, v); else localStorage.removeItem(DRAFT + id); };
+    function startEdit(c) {
+      editing = c; clips = []; text.value = c.body; fit(); drawExtra();
+      text.focus(); text.setSelectionRange(c.body.length, c.body.length);
+    }
+    function stopEdit() {
+      if (!editing) return;
+      editing = null; text.value = localStorage.getItem(DRAFT + id) || ""; fit(); drawExtra();
+    }
+
     async function load() {
       const res = await rpc("todo_comment_list", { p_task: id });
       if (!d.open) return;
       if (res.error) { if (res.error === "auth") signedOut(); else if (!last) toast(message(res)); return; }
-      const now = JSON.stringify(res.comments);
-      if (now === last) return;
-      const first = !last;
-      last = now;
-      talk.replaceChildren(...res.comments.map(c => {
-        const me = c.author_id === data.me.id;
-        return h("div", { class: "say" + (me ? " me" : "") },
-          !me && avatar(c.author_id, c.name, c.photo_id),
-          h("div", { class: "bubble" }, h("p", {}, linkify(c.body)),
-            h("small", {}, (me ? "" : c.name + " · ") + when(c.created_at),
-              me && h("button", { type: "button", title: L.deleteComment, "aria-label": L.deleteComment, onclick: async () => {
-                const r = await rpc("todo_comment_delete", { p_id: c.id });
-                if (r.error) toast(message(r)); changed = true; load();
-              } }, icon("close")))));
-      }), res.comments.length ? "" : h("p", { class: "muted" }, L.noComments));
+      const now = JSON.stringify([res.comments, res.seen]), list = res.comments;
+      if (now === last || sending) return;
+      const first = !last, before = count, stay = atEnd(), from = readUpTo === null ? null : list[readUpTo];
+      last = now; count = list.length;
+      if (first && from && list.slice(readUpTo).every(c => c.author_id !== data.me.id)) fresh = from.id;
+      talkHead.replaceChildren(L.comments, count ? h("small", {}, num(count)) : "");
+      drawTalk(list, res.seen);
       // দেখা অবস্থায় যে কমেন্ট এলো সেটাও দেখা হয়ে গেছে
-      if (t.comments !== res.comments.length) { changed = true; mine.add(id); }
-      if (!first || !t.subs?.length) body.scrollTop = body.scrollHeight;   // সাব-কাজ থাকলে খোলার সময় সেগুলোই আগে দেখা যাক
+      if (t.comments !== count) { changed = true; mine.add(id); }
+      // খোলার সময় নতুন কমেন্ট থাকলে সেখানে, নইলে কাজটাই আগে; পরে শুধু নিচে থাকলেই নিচে নামে
+      if (first) { if (fresh || toTalk) (talk.querySelector(".unread") || talkHead).scrollIntoView({ block: "start" }); if (toTalk && !fresh) body.scrollTop = body.scrollHeight; }
+      else if (count > before) { if (stay) body.scrollTop = body.scrollHeight; else jump.hidden = false; }
     }
+    let count = 0;
     async function post() {
-      if (sending || !text.value.trim()) return text.focus();
-      sending = send.disabled = true;
-      const res = await rpc("todo_comment_add", { p_task: id, p_body: text.value });
-      sending = send.disabled = false;
+      const written = text.value, said = written.trim(), pics = clips;
+      if (sending || (!said && !pics.length && !editing)) return text.focus();
+      if (editing) {
+        if (said === editing.body) return stopEdit();
+        sending = true;
+        const res = await rpc("todo_comment_edit", { p_id: editing.id, p_body: said });
+        sending = false;
+        if (res.error === "auth") return signedOut();
+        if (res.error) return toast(message(res));
+        stopEdit(); await load(); return text.focus();
+      }
+      // সাথে সাথে দেখাই, না গেলে ঘরে ফিরিয়ে দিই। কয়েকটা ছবি হলে প্রতিটা আলাদা কমেন্ট, লেখাটা প্রথমটার সাথে
+      const queue = (pics.length ? pics : [null]).map((s, i) => ({ s, body: i ? "" : said }));
+      for (const q of queue) q.row = h("div", { class: "say me lead end wait" }, h("div", { class: "msg" },
+        h("div", { class: "bubble" + (q.s ? " has-pic" : "") }, q.s && h("span", { class: "pic" }, h("img", { src: JPEG + q.s.thumb, alt: "" })), q.body && h("p", {}, q.body)), h("small", {}, L.sending)));
+      talk.querySelector(".talk-empty")?.remove();
+      talk.append(...queue.map(q => q.row)); body.scrollTop = body.scrollHeight;
+      text.value = ""; clips = []; draft(""); fit(); drawExtra(); sending = true;
+      let res = {};
+      while (queue.length) {
+        const { s, body: b } = queue[0];
+        res = await rpc("todo_comment_add", { p_task: id, p_body: b, ...(s && { p_data: s.data, p_thumb: s.thumb }) });
+        if (res.error) break;
+        changed = true; queue.shift();
+      }
+      sending = false;
       if (res.error === "auth") return signedOut();
-      if (res.error) return toast(message(res));
-      text.value = ""; changed = true; await load(); text.focus();
+      if (!data) return;
+      if (res.error) {
+        text.value = [queue[0].body, text.value].filter(Boolean).join("\n"); draft(text.value);
+        clips = [...queue.map(q => q.s).filter(Boolean), ...clips]; fit(); drawExtra(); toast(message(res));
+      }
+      if (!d.open) return;
+      last = last || "-"; const old = last; last += " "; await load();
+      if (last === old + " ") talk.querySelectorAll(".wait").forEach(e => e.remove());
+      body.scrollTop = body.scrollHeight; jump.hidden = true; text.focus();
     }
+    // লেখার সাথে ঘরটা বড় হয়; নতুন ব্রাউজারে CSS নিজেই করে
+    const fit = () => { if (!CSS.supports("field-sizing", "content")) { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 140) + "px"; } };
+    text.addEventListener("input", () => { fit(); if (!editing) draft(text.value); });
+    text.value = localStorage.getItem(DRAFT + id) || "";
 
     const owner = data.me.admin && ownerName(t.owner_id);
     const body = h("div", { class: "fields" },
@@ -1000,29 +1111,46 @@
         companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
         t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
       t.details && h("div", { class: "details full" }, rich(t.details)),
+      data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, picHead, pics),
       data.subs && h("div", { class: "field" }, subHead, subList, subNew.row),
-      data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, pics),
-      data.comments && h("div", { class: "field" }, h("h3", {}, L.comments), talk));
+      data.comments && h("div", { class: "field talk-field" }, talkHead, talk));
     const d = openDialog(h("form", { class: "task-form", onsubmit: e => { e.preventDefault(); post(); } },
       h("header", {}, h("h2", { id: "d-head" }, t.title),
         h("div", { class: "head-tools" },
           editable(t) && h("button", { type: "button", class: "icon-btn", title: L.edit, "aria-label": L.edit, onclick: () => {
             if (d.dirty() && !confirm(L.discard)) return;
-            text.value = subNew.input.value = ""; d.close(); taskDialog(task() || t);
+            subNew.input.value = ""; clips = []; stopEdit(); d.close(); taskDialog(task() || t);
           } }, icon("edit")),
           h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close")))),
-      body, data.comments && h("footer", { class: "actions compose" }, text, send)));
+      body, data.comments && h("footer", { class: "actions compose" }, jump, extra, h("div", { class: "composer" },
+        canAdd && h("button", { type: "button", class: "attach", title: L.attach, "aria-label": L.attach, onclick: () => data.chat ? clipPicker.click() : picker.click() }, icon("image")), clipPicker, text, send))));
     d.classList.add("task-dialog", "detail"); d.setAttribute("aria-labelledby", "d-head");
-    guard(d, () => !!text.value.trim() || !!subNew.input.value.trim(), () => sending);
-    if (canAdd) d.addFiles = addFiles;
-    text.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
+    // না পাঠানো লেখা নিজে থেকেই জমা থাকে, তাই শুধু ছবি বা এডিট বাকি থাকলে জিজ্ঞেস করে
+    guard(d, () => clips.length > 0 || (editing && text.value.trim() !== editing.body) || !!subNew.input.value.trim(), () => sending);
+    // লেখার ঘরে থাকা অবস্থায় পেস্ট করলে বা ছাড়লে কমেন্টের সাথেই যায়
+    if (canAdd) d.addFiles = list => data.chat && document.activeElement === text ? attach(list) : addFiles(list);
+    // কম্পিউটারে Enter চাপলে যায়, Shift+Enter এ নতুন লাইন; ফোনে Enter এ নতুন লাইন, পাঠাতে বাটন
+    text.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.isComposing && !e.shiftKey && (!coarse || e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); }
+      if (e.key === "Escape" && editing) { e.preventDefault(); e.stopPropagation(); stopEdit(); }
+    });
+    body.addEventListener("scroll", () => { if (atEnd()) jump.hidden = true; });
+    d.reload = () => { if (data.comments) load(); };
     drawPics(); drawSubs();
-    const poll = data.comments && setInterval(() => { if (!document.hidden) load(); }, 10000);
+    const poll = data.comments && setInterval(() => { if (!document.hidden) load(); }, 5000);
     d.addEventListener("close", () => { clearInterval(poll); if (changed && data) { mine.add(id); refresh(true); } });
     if (data.comments) load();
     if (files.length) addFiles(files);
   }
 
+  // ফ্রি ডাটাবেসের ৫০০ MB এর কতটা গেছে, শুধু অ্যাডমিন দেখে
+  function storageSection() {
+    const mb = data.storage / 1048576, part = Math.min(100, mb / 5), full = part > 65;
+    return h("section", { class: "storage" + (full ? " full" : "") },
+      h("div", {}, h("b", {}, L.storage), h("span", { class: "muted" }, L.storageUsed(num(mb < 10 ? mb.toFixed(1) : Math.round(mb)), num(500)))),
+      h("i", { class: "prog" }, h("i", { style: `width:${Math.max(1, part)}%` })),
+      h("p", { class: "muted" }, full ? L.storageFull : L.storageNote));
+  }
   function pushSection() {
     const box = h("section", { class: "push-set" });
     const run = fn => async e => { e.currentTarget.disabled = true; await fn(); draw(); };
@@ -1084,7 +1212,7 @@
       h("label", { for: "a-old" }, admin ? L.oldPassword : L.oldPin), old,
       h("label", { for: "a-new" }, admin ? L.newPassword : L.newPin), next, error,
       h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)),
-      pushOffered() && pushSection());
+      pushOffered() && pushSection(), admin && data.storage != null && storageSection());
     if (photo) d.addFiles = photo.addFiles; else old.focus();
   }
 
@@ -1234,31 +1362,69 @@
     title.focus();
     if (files.length) addFiles(files);
   }
-  function lightbox(t, start) {
-    let at = start;
-    const img = h("img", { alt: t.title, draggable: "false" }), count = h("span", { class: "count" });
+  function lightbox(t, start, onChange) {
+    let at = start, swiped = false, from = null;
+    const img = h("img", { alt: t.title, draggable: "false" }), count = h("span", { class: "count" }), strip = h("div", { class: "strip" });
+    const save = h("a", { class: "icon-btn", title: L.download, "aria-label": L.download }, icon("download"));
+    const stage = h("div", { class: "stage" }, img);
+    const nav = (n, name, look, label) => h("button", { class: "icon-btn nav " + look, title: label, "aria-label": label, onclick: () => go(n) }, icon(name));
+    const prev = nav(-1, "left", "prev", L.prev), next = nav(1, "right", "next", L.next);
+    const zoom = on => { stage.classList.toggle("zoomed", on); if (!on) img.style.width = ""; };
     const show = async () => {
-      const id = t.images[at];
-      count.textContent = t.images.length > 1 ? `${num(at + 1)} / ${num(t.images.length)}` : "";
-      img.src = JPEG + (thumbs.get(id) || ""); img.classList.add("loading");
+      const id = t.images[at], many = t.images.length > 1;
+      zoom(false);
+      count.textContent = many ? `${num(at + 1)} / ${num(t.images.length)}` : "";
+      prev.hidden = next.hidden = strip.hidden = !many;
+      [...strip.children].forEach((b, i) => b.setAttribute("aria-current", String(i === at)));
+      strip.children[at]?.scrollIntoView({ block: "nearest", inline: "center" });
+      img.src = JPEG + (thumbs.get(id) || ""); img.classList.add("loading"); save.removeAttribute("href");
       if (!full.has(id)) {
         const res = await rpc("todo_image", { p_id: id });
         if (res.error) { if (d.open) toast(message(res)); return; }
         full.set(id, res.data);
       }
-      if (t.images[at] === id) { img.src = JPEG + full.get(id); img.classList.remove("loading"); }
+      if (t.images[at] === id) {
+        img.src = JPEG + full.get(id); img.classList.remove("loading");
+        save.href = img.src; save.download = `${t.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60)} ${at + 1}.jpg`;
+      }
     };
-    const go = n => { at = (at + n + t.images.length) % t.images.length; show(); };
-    const many = t.images.length > 1;
+    const drawStrip = () => strip.replaceChildren(...t.images.map((id, n) => h("button", { type: "button", "aria-label": `${L.openImage} ${num(n + 1)}`, onclick: () => { at = n; show(); } }, thumbImg(id))));
+    const go = n => { if (t.images.length > 1) { at = (at + n + t.images.length) % t.images.length; show(); } };
+    async function remove() {
+      if (!confirm(L.confirmImage)) return;
+      const res = await act("todo_image_delete", { p_id: t.images[at] }, L.imageRemoved);
+      if (res.error || !data) return;
+      t = data.tasks.find(x => x.id === t.id) || { ...t, images: [] };
+      onChange?.();
+      if (!d.open) return;
+      if (!t.images.length) return d.close();
+      at = Math.min(at, t.images.length - 1); drawStrip(); show();
+    }
+    // ছবিতে চাপলে ওই জায়গাটাই বড় হয়, আবার চাপলে আগের মতো; আঙুলে টানলে পরের ছবি
+    stage.addEventListener("click", e => {
+      if (swiped) { swiped = false; return; }
+      if (e.target !== img) return d.close();
+      if (stage.classList.contains("zoomed")) return zoom(false);
+      if (img.classList.contains("loading")) return;
+      const r = img.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      zoom(true); img.style.width = Math.max(r.width * 2, Math.min(img.naturalWidth, r.width * 4)) + "px";
+      stage.scrollTo(x * img.offsetWidth - stage.clientWidth / 2, y * img.offsetHeight - stage.clientHeight / 2);
+    });
+    stage.addEventListener("pointerdown", e => { swiped = false; from = e.pointerType === "touch" && e.isPrimary && !stage.classList.contains("zoomed") ? [e.clientX, e.clientY] : null; });
+    stage.addEventListener("pointerup", e => {
+      if (!from) return;
+      const x = e.clientX - from[0], y = e.clientY - from[1]; from = null;
+      if (Math.abs(x) > 45 && Math.abs(x) > Math.abs(y) * 1.5) { swiped = true; setTimeout(() => swiped = false, 80); go(x < 0 ? 1 : -1); }
+    });
+    stage.addEventListener("pointercancel", () => from = null);
     const d = openDialog(
-      h("header", {}, h("h2", {}, t.title), count,
+      h("header", {}, h("h2", {}, t.title), count, save,
+        !t.chat && editable(t) && h("button", { class: "icon-btn", title: L.removeImage, "aria-label": L.removeImage, onclick: remove }, icon("trash")),
         h("button", { class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.close() }, icon("close"))),
-      h("div", { class: "stage", onclick: e => { if (e.target === e.currentTarget) d.close(); } }, img),
-      many && h("button", { class: "icon-btn nav prev", title: L.prev, "aria-label": L.prev, onclick: () => go(-1) }, icon("left")),
-      many && h("button", { class: "icon-btn nav next", title: L.next, "aria-label": L.next, onclick: () => go(1) }, icon("right")));
+      stage, strip, prev, next);
     d.classList.add("lightbox");
-    d.addEventListener("keydown", e => { if (many && e.key === "ArrowLeft") go(-1); if (many && e.key === "ArrowRight") go(1); });
-    show();
+    d.addEventListener("keydown", e => { if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1); });
+    drawStrip(); show();
   }
   function clientDialog(c) {
     const pin = h("input", { id: "c-pin", inputmode: "numeric", maxlength: 4, class: "pin", autocomplete: "off", required: true });
