@@ -408,7 +408,7 @@
   function visible(status) {
     const q = query.trim().toLowerCase();
     const list = data.tasks.filter(t => t.status === status && inScope(t) &&
-      (!q || `${t.title} ${t.details} ${ownerName(t.owner_id)} ${companyOf(t.company_id)?.name || ""}`.toLowerCase().includes(q)));
+      (!q || `${t.title} ${t.details} ${ownerName(t.owner_id)} ${companyOf(t.company_id)?.name || ""} ${(t.subs || []).map(s => s.title).join(" ")}`.toLowerCase().includes(q)));
     return status === "done" ? list.sort((a, b) => (b.done_at || "").localeCompare(a.done_at || "")) : list;
   }
 
@@ -728,6 +728,30 @@
     return c && h("span", { class: "owner co-tag" }, companyLogo(c), c.name);
   }
   const coarse = matchMedia("(pointer: coarse)").matches;
+  // ---------- সাব-কাজ ----------
+  const subCount = subs => `${num(subs.filter(s => s.done).length)}/${num(subs.length)}`;
+  // লেখার ঘর। Enter চাপলে যোগ হয়, কয়েক লাইন পেস্ট করলে প্রতি লাইনে একটা
+  function subInput(add) {
+    const input = h("input", { id: "sub-new", maxlength: 200, autocomplete: "off", enterkeyhint: "done", placeholder: L.subPh, "aria-label": L.addSub });
+    const go = async names => {
+      names = names.map(x => x.trim().slice(0, 200)).filter(Boolean);
+      if (names.length && !input.readOnly) { input.readOnly = true; if (await add(names) !== false) input.value = ""; input.readOnly = false; }
+      input.focus();
+    };
+    input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go([input.value]); } });
+    input.addEventListener("paste", e => {
+      const text = e.clipboardData?.getData("text/plain") || "";
+      if (/\n/.test(text.trim())) { e.preventDefault(); go((input.value + text).split(/\r?\n/)); }
+    });
+    return { input, row: h("div", { class: "sub-add" }, input,
+      h("button", { type: "button", class: "btn", title: L.addSub, "aria-label": L.addSub, onclick: () => go([input.value]) }, icon("plus"))) };
+  }
+  const subRow = (s, { toggle, remove }) => h("li", { class: s.done ? "done" : "" },
+    toggle ? h("button", { type: "button", class: "tick", role: "checkbox", "aria-checked": String(!!s.done), title: s.done ? L.subUndone : L.subDone, "aria-label": s.title, onclick: toggle }, icon("check"))
+      : h("span", { class: "tick" }, icon("check")),
+    h("span", {}, linkify(s.title)),
+    remove && h("button", { type: "button", class: "icon-btn small", title: L.removeSub, "aria-label": `${L.removeSub}: ${s.title}`, onclick: remove }, icon("close")));
+
   function card(t, prev, i) {
     const { admin } = data.me, done = t.status === "done";
     const canEdit = editable(t);
@@ -751,6 +775,8 @@
           admin && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), ownerName(t.owner_id)),
           t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
           dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
+          t.subs?.length > 0 && h("button", { class: "talk sub-count", title: L.subs, "aria-label": `${t.title}: ${L.subs} ${subCount(t.subs)}`, onclick: () => detailDialog(t.id) },
+            h("i", { class: "prog" }, h("i", { style: `width:${100 * t.subs.filter(s => s.done).length / t.subs.length}%` })), subCount(t.subs)),
           t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id) }, icon("chat"), num(t.comments))),
         canEdit && h("div", { class: "tools" },
           admin && h("select", { "aria-label": `${t.title}: ${L.moveTo}`, onchange: e => move(t.id, e.target.value) },
@@ -812,6 +838,33 @@
         t = task() || t; drawPics();
       }
     }
+    // সাব-কাজ: যোগ সবাই করতে পারে, টিক দেয় অ্যাডমিন
+    const subList = h("ul", { class: "subs" }), subHead = h("h3", {});
+    const drawSubs = () => {
+      const subs = t.subs || [];
+      subHead.replaceChildren(L.subs, subs.length ? h("small", {}, subCount(subs)) : "");
+      subList.replaceChildren(...subs.map(s => subRow(s, {
+        toggle: data.me.admin && (async () => {
+          s.done = !s.done; drawSubs();
+          subList.children[subs.indexOf(s)].querySelector("button").focus();
+          const res = await act("todo_sub_done", { p_id: s.id, p_done: s.done });
+          if (res.error) s.done = !s.done;
+          syncSubs();
+        }),
+        remove: editable(t) && (async () => { await act("todo_sub_delete", { p_id: s.id }); syncSubs(); }),
+      })));
+    };
+    function syncSubs() {
+      if (!d.open || !data) return;
+      const at = [...subList.querySelectorAll("button")].indexOf(document.activeElement);
+      t = task() || t; drawSubs();
+      if (at >= 0) subList.querySelectorAll("button")[at]?.focus();
+    }
+    const subNew = subInput(async names => {
+      const res = await act("todo_sub_add", { p_task: id, p_titles: names });
+      syncSubs();
+      return !res.error;
+    });
     const when = iso => new Date(iso).toLocaleString(L.locale, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
     async function load() {
       const res = await rpc("todo_comment_list", { p_task: id });
@@ -819,6 +872,7 @@
       if (res.error) { if (res.error === "auth") signedOut(); else if (!last) toast(message(res)); return; }
       const now = JSON.stringify(res.comments);
       if (now === last) return;
+      const first = !last;
       last = now;
       talk.replaceChildren(...res.comments.map(c => {
         const me = c.author_id === data.me.id;
@@ -833,7 +887,7 @@
       }), res.comments.length ? "" : h("p", { class: "muted" }, L.noComments));
       // দেখা অবস্থায় যে কমেন্ট এলো সেটাও দেখা হয়ে গেছে
       if (t.comments !== res.comments.length) { changed = true; mine.add(id); }
-      body.scrollTop = body.scrollHeight;
+      if (!first || !t.subs?.length) body.scrollTop = body.scrollHeight;   // সাব-কাজ থাকলে খোলার সময় সেগুলোই আগে দেখা যাক
     }
     async function post() {
       if (sending || !text.value.trim()) return text.focus();
@@ -851,22 +905,23 @@
         companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
         t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
       t.details && h("p", { class: "details full" }, linkify(t.details)),
+      data.subs && h("div", { class: "field" }, subHead, subList, subNew.row),
       data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, pics),
       data.comments && h("div", { class: "field" }, h("h3", {}, L.comments), talk));
     const d = openDialog(h("form", { class: "task-form", onsubmit: e => { e.preventDefault(); post(); } },
       h("header", {}, h("h2", { id: "d-head" }, t.title),
         h("div", { class: "head-tools" },
           editable(t) && h("button", { type: "button", class: "icon-btn", title: L.edit, "aria-label": L.edit, onclick: () => {
-            if (text.value.trim() && !confirm(L.discard)) return;
-            text.value = ""; d.close(); taskDialog(task() || t);
+            if (d.dirty() && !confirm(L.discard)) return;
+            text.value = subNew.input.value = ""; d.close(); taskDialog(task() || t);
           } }, icon("edit")),
           h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close")))),
       body, data.comments && h("footer", { class: "actions compose" }, text, send)));
     d.classList.add("task-dialog", "detail"); d.setAttribute("aria-labelledby", "d-head");
-    guard(d, () => !!text.value.trim(), () => sending);
+    guard(d, () => !!text.value.trim() || !!subNew.input.value.trim(), () => sending);
     if (canAdd) d.addFiles = addFiles;
     text.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
-    drawPics();
+    drawPics(); drawSubs();
     const poll = data.comments && setInterval(() => { if (!document.hidden) load(); }, 10000);
     d.addEventListener("close", () => { clearInterval(poll); if (changed && data) { mine.add(id); refresh(true); } });
     if (data.comments) load();
@@ -1003,6 +1058,15 @@
     }
     drawShots();
 
+    // নতুন কাজের সাথেই সাব-কাজ লেখা যায়; পুরনো কাজে সেগুলো কাজটা খুললে পাওয়া যায়
+    let subs = [];
+    const subList = h("ul", { class: "subs" });
+    const drawSubs = () => subList.replaceChildren(...subs.map(s => subRow(s, { remove: () => { subs = subs.filter(x => x !== s); drawSubs(); subNew.input.focus(); } })));
+    const subNew = subInput(names => {
+      if (subs.length + names.length > 50) { toast(L.errors.too_many_subs); return false; }
+      subs.push(...names.map(title => ({ title }))); drawSubs();
+    });
+
     async function submit() {
       const label = [...save.childNodes];
       const step = async (fn, args) => {
@@ -1019,6 +1083,11 @@
         if (!res) return false;
         taskId = taskId || res.id; mine.add(taskId);      // মাঝপথে ছবি আটকালে আবার চাপলে নতুন কাজ না খুলে এটাতেই যাবে
         if (owner) owner.disabled = true;
+        const names = [...subs.map(s => s.title), subNew.input.value.trim()].filter(Boolean);
+        if (names.length) {
+          if (!await step("todo_sub_add", { p_task: taskId, p_titles: names })) return false;
+          subs = []; subNew.input.value = ""; drawSubs();
+        }
         while (removed.length) { if (!await step("todo_image_delete", { p_id: removed[0] })) return false; removed.shift(); }
         const fresh = shots.filter(s => !s.id);
         for (const [i, s] of fresh.entries()) {
@@ -1046,6 +1115,7 @@
         h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
         owner && h("div", { class: "field" }, h("label", { for: "t-owner" }, L.owner), owner), coField,
         h("div", { class: "field" }, h("label", { for: "t-details" }, L.details, optional()), details),
+        data.subs && !t && h("div", { class: "field" }, h("label", { for: "sub-new" }, L.subs, optional()), subList, subNew.row),
         data.images && h("div", { class: "field" }, h("label", { for: "t-files" }, L.images, optional()), picker, grid),
         early && h("fieldset", { class: "field" }, h("legend", {}, L.priority),
           h("div", { class: "options" },
@@ -1061,7 +1131,7 @@
         } }, L.del),
         h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
-    const state = () => JSON.stringify([title.value.trim(), details.value.trim(), due.value, prio.checked, co.value, shots.map(s => s.id || "new"), removed]);
+    const state = () => JSON.stringify([title.value.trim(), details.value.trim(), due.value, prio.checked, co.value, subs, subNew.input.value.trim(), shots.map(s => s.id || "new"), removed]);
     const clean = state();
     guard(d, () => state() !== clean, () => save.disabled);
     if (data.images) d.addFiles = addFiles;

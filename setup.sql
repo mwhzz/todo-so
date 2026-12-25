@@ -69,6 +69,16 @@ create table if not exists public.todo_comments (
   created_at timestamptz not null default clock_timestamp()
 );
 create index if not exists todo_comments_task on public.todo_comments(task_id, created_at);
+-- কাজের ভেতরের ছোট ছোট কাজ
+create table if not exists public.todo_subs (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.todo_tasks(id) on delete cascade,
+  title text not null,
+  done boolean not null default false,
+  position int not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists todo_subs_task on public.todo_subs(task_id, position);
 -- নোটিফিকেশন। session মুছলে (লগআউট, PIN বদল) সেই ফোনে নোটিফিকেশনও বন্ধ হয়
 create table if not exists public.todo_push_config (
   one boolean primary key default true check (one),
@@ -96,6 +106,8 @@ alter table public.todo_images enable row level security;
 alter table public.todo_comments enable row level security;
 alter table public.todo_companies enable row level security;
 revoke all on public.todo_companies from public, anon, authenticated;
+alter table public.todo_subs enable row level security;
+revoke all on public.todo_subs from public, anon, authenticated;
 alter table public.todo_push_config enable row level security;
 alter table public.todo_push_subs enable row level security;
 alter table public.todo_push_log enable row level security;
@@ -220,6 +232,7 @@ begin
     'images', true,
     'comments', true,
     'photos', true,
+    'subs', true,
     'push', json_build_object('key', (select public_key from public.todo_push_config)),
     'me', json_build_object('id', me.id, 'name', me.name, 'admin', me.is_admin, 'photo_id', me.photo_id),
     'clients', case when me.is_admin then (
@@ -236,6 +249,9 @@ begin
                'done_at', done_at, 'images', (
                  select coalesce(json_agg(i.id order by i.created_at), '[]'::json)
                  from public.todo_images i where i.task_id = todo_tasks.id),
+               'subs', (
+                 select coalesce(json_agg(json_build_object('id', b.id, 'title', b.title, 'done', b.done) order by b.position), '[]'::json)
+                 from public.todo_subs b where b.task_id = todo_tasks.id),
                'comments', (select count(*) from public.todo_comments c where c.task_id = todo_tasks.id),
                'last_by', (select c.author_id from public.todo_comments c where c.task_id = todo_tasks.id
                            order by c.created_at desc limit 1)) order by position, created_at), '[]'::json)
@@ -508,6 +524,61 @@ begin
   return json_build_object('ok', true);
 end $$;
 
+-- ---------- সাব-কাজ ----------
+create or replace function public.todo_sub_add(p_token text, p_task uuid, p_titles text[])
+returns json language plpgsql security definer set search_path = '' as $$
+declare
+  me public.todo_users := public.todo_me(p_token);
+  t public.todo_tasks;
+  names text[];
+  n int;
+  recent boolean;
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  select array_agg(btrim(x) order by o) into names from unnest(p_titles) with ordinality u(x, o) where btrim(coalesce(x,'')) <> '';
+  if names is null or exists (select 1 from unnest(names) x where length(x) > 200) then
+    return json_build_object('error','bad_sub');
+  end if;
+  perform pg_advisory_xact_lock(748204);
+  select * into t from public.todo_tasks where id = p_task and (me.is_admin or owner_id = me.id);
+  if t.id is null then return json_build_object('error','not_allowed'); end if;
+  select count(*), coalesce(bool_or(created_at > now() - interval '2 minutes'), false) into n, recent
+    from public.todo_subs where task_id = p_task;
+  if n + cardinality(names) > 50 then return json_build_object('error','too_many_subs'); end if;
+  insert into public.todo_subs(task_id, title, position)
+    select p_task, x, o + (select coalesce(max(position), 0) from public.todo_subs where task_id = p_task)
+    from unnest(names) with ordinality u(x, o);
+  -- পরপর কয়েকটা যোগ করলে একটাই নোটিফিকেশন, আর নতুন কাজের সাথেরগুলোতে আলাদা কিছু না
+  if not recent and t.created_at < now() - interval '2 minutes' then
+    perform public.todo_push(case when me.is_admin then t.owner_id end, me.id,
+      jsonb_build_object('kind', 'sub', 'who', me.name, 'title', t.title, 'text', names[1], 'task', t.id));
+  end if;
+  return json_build_object('ok', true);
+end $$;
+
+-- কাজ শেষ হওয়ার টিক অ্যাডমিনই দেয়
+create or replace function public.todo_sub_done(p_token text, p_id uuid, p_done boolean)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if not me.is_admin then return json_build_object('error','not_allowed'); end if;
+  update public.todo_subs set done = coalesce(p_done, false) where id = p_id;
+  if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.todo_sub_delete(p_token text, p_id uuid)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  delete from public.todo_subs b using public.todo_tasks t where b.id = p_id and t.id = b.task_id
+    and (me.is_admin or (t.owner_id = me.id and t.status in ('list','high')));
+  if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
+end $$;
+
 -- ---------- কমেন্ট ----------
 create or replace function public.todo_comment_list(p_token text, p_task uuid)
 returns json language plpgsql stable security definer set search_path = '' as $$
@@ -657,6 +728,7 @@ grant execute on function
   public.todo_save(text,uuid,text,text,date,boolean,uuid,uuid), public.todo_move(text,uuid,text,uuid),
   public.todo_image_add(text,uuid,text,text), public.todo_image_delete(text,uuid),
   public.todo_photo(text,text,uuid),
+  public.todo_sub_add(text,uuid,text[]), public.todo_sub_done(text,uuid,boolean), public.todo_sub_delete(text,uuid),
   public.todo_company_save(text,uuid,text,text,text,uuid), public.todo_company_delete(text,uuid),
   public.todo_comment_list(text,uuid), public.todo_comment_add(text,uuid,text),
   public.todo_comment_delete(text,uuid), public.todo_set_pin(text,text,text),

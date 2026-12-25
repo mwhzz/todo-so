@@ -30,6 +30,8 @@ window.demoRpc = (() => {
   return async (fn, a) => {
     const db = JSON.parse(localStorage.getItem(KEY)) || seed();
     db.images ||= []; db.comments ||= [];
+    db.subs ||= db.tasks.some(t => t.id === "t3") ? [["s1", "Front page", true], ["s2", "Back page", false], ["s3", "Print-ready PDF", false]]
+      .map(([id, title, done]) => ({ id, task_id: "t3", title, done })) : [];
     db.companies ||= db.users.some(u => u.id === "c1") ? [
       { id: "co1", owner_id: "c1", name: "Rahim Foods", about: "Restaurant and catering.\nBrand colour: blue. https://example.com", logo_id: null },
       { id: "co2", owner_id: "c1", name: "Rahim Travels", about: "", logo_id: null }] : [];
@@ -54,12 +56,13 @@ window.demoRpc = (() => {
       todo_logout() { delete db.sessions[a.p_token]; return { ok: true }; },
       todo_board() {
         return {
-          images: true, comments: true, photos: true,
+          images: true, comments: true, photos: true, subs: true,
           me: { id: me.id, name: me.name, admin: !!me.admin, photo_id: me.photo_id || null },
           clients: me.admin ? db.users.filter(u => !u.admin).map(u => ({ id: u.id, name: u.name, photo_id: u.photo_id || null, locked: false })) : [],
           companies: db.companies.filter(c => me.admin || c.owner_id === me.id).map(({ logo, ...c }) => c),
           tasks: db.tasks.filter(t => me.admin || t.owner_id === me.id)
             .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id).map(i => i.id),
+              subs: db.subs.filter(s => s.task_id === t.id),
               comments: db.comments.filter(c => c.task_id === t.id).length,
               last_by: db.comments.filter(c => c.task_id === t.id).at(-1)?.author_id || null })),
         };
@@ -122,6 +125,19 @@ window.demoRpc = (() => {
         db.tasks.forEach(t => { if (t.company_id === a.p_id) t.company_id = null; });
         return { ok: true };
       },
+      todo_sub_add() {
+        const names = a.p_titles.map(x => x.trim()).filter(Boolean);
+        if (!names.length) return err("bad_sub");
+        if (db.subs.filter(s => s.task_id === a.p_task).length + names.length > 50) return err("too_many_subs");
+        db.subs.push(...names.map(title => ({ id: uid(), task_id: a.p_task, title, done: false })));
+        return { ok: true };
+      },
+      todo_sub_done() {
+        if (!me.admin) return err("not_allowed");
+        db.subs.find(s => s.id === a.p_id).done = a.p_done;
+        return { ok: true };
+      },
+      todo_sub_delete() { db.subs = db.subs.filter(s => s.id !== a.p_id); return { ok: true }; },
       todo_comment_list() {
         return { comments: db.comments.filter(c => c.task_id === a.p_task)
           .map(c => { const u = db.users.find(u => u.id === c.author_id); return { ...c, name: u?.name || "", photo_id: u?.photo_id || null }; }) };

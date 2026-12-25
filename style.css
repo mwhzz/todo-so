@@ -323,6 +323,22 @@ button.who:hover { background: var(--well); }
 .logo-edit { display: flex; align-items: center; gap: 12px; }
 .logo-edit .co-logo, .logo-edit .drop { width: 72px; height: 72px; border-radius: 18px; }
 
+/* subtasks */
+.subs { display: grid; margin: 0; padding: 0; list-style: none; }
+.subs:empty { display: none; }
+.subs li { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.subs li > span:not(.tick) { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.subs li .icon-btn { margin: -5px 0; }
+.subs .done .tick { background: var(--c-done); border-color: var(--c-done); color: #fff; }
+.subs .done > span:not(.tick) { color: var(--muted); text-decoration: line-through; }
+.subs a { color: var(--green); font-weight: 500; }
+.sub-add { display: flex; gap: 8px; }
+.sub-add input { flex: 1; min-width: 0; }
+.sub-add .btn { flex: none; width: 48px; padding: 0; color: var(--green); }
+.detail .field h3 small { margin-left: 8px; }
+.sub-count .prog { display: block; width: 38px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.sub-count .prog i { display: block; height: 100%; border-radius: 3px; background: var(--c-done); }
+
 /* profile photo */
 .photo-set { margin: 10px 0 18px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .photo-row { display: flex; align-items: center; gap: 16px; }
