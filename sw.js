@@ -1,7 +1,7 @@
 // নেট থাকলে সবসময় নতুন ফাইল, না থাকলে সেভ করা কপি। তাই সাইট আপডেট করলে ভার্সন বদলাতে হয় না।
 // Supabase এর ডাটা কখনো এখানে জমা হয় না।
 const PREFIX = "todo-so-", CACHE = PREFIX + "v1";
-const SHELL = ["./", "style.css", "config.js", "i18n.js", "demo.js", "app.js", "manifest.webmanifest", "icons/icon-192.png"];
+const SHELL = ["./", "style.css", "config.js", "i18n.js", "demo.js", "app.js", "manifest.webmanifest", "icons/logo-192.png"];
 const FONTS = ["https://fonts.googleapis.com", "https://fonts.gstatic.com"];
 
 self.addEventListener("install", e => {

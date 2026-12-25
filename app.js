@@ -36,6 +36,7 @@
     plus: "M12 5v14M5 12h14", check: "M6 12.5l4 4 8-9", up: "M12 19V5M6 11l6-6 6 6",
     clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2", edit: "M4 20h4L19 9l-4-4L4 16v4z",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
+    logoLine: "M7.4 8.6h8.2", logoTick: "M10.6 18.4l5.4 5.4L24.6 8.6",
     grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", user: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5",
     image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7",
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
@@ -51,7 +52,13 @@
   }
   const linkify = text => text.split(/(https?:\/\/[^\s<>"]+)/g).map((part, i) =>
     i % 2 ? h("a", { href: part, target: "_blank", rel: "noopener noreferrer" }, part) : part);
-  const logo = () => h("div", { class: "logo" }, h("span", { class: "mark" }, icon("check")), APP_NAME);
+  // একটা কাজের লাইন আর তার পাশ দিয়ে ওঠা টিক, মিলে "T"। একই আঁকা icons/ আর favicon এও আছে
+  function logo() {
+    const line = icon("logoLine"), tick = line.firstChild.cloneNode();
+    tick.setAttribute("d", PATHS.logoTick); line.append(tick);
+    line.setAttribute("viewBox", "0 0 32 32");
+    return h("div", { class: "logo" }, h("span", { class: "mark" }, line), APP_NAME);
+  }
   const colorOf = id => "h" + [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
   const avatar = (id, name) => h("span", { class: "avatar " + colorOf(id), "aria-hidden": "true" }, [...name.trim()][0] || "?");
   function toast(msg) {

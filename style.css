@@ -22,9 +22,10 @@ h1, dialog h2, .logo { font-stretch: 118%; letter-spacing: -.015em; text-wrap: b
 .error { color: var(--red); font-size: 15px; font-weight: 500; }
 .error:empty { display: none; }
 
-.logo { display: flex; align-items: center; gap: 11px; font-size: 23px; font-weight: 700; line-height: 1.2; }
-.mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--forest); color: var(--lime); }
-.mark .icon { stroke-width: 3; }
+.logo { display: flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 700; line-height: 1.2; }
+.mark { display: grid; width: 38px; height: 38px; border-radius: 11px; background: var(--forest); }
+.mark .icon { width: 100%; height: 100%; color: #fff; stroke-width: 5.2; }
+.mark path:last-child { stroke: var(--lime); }
 
 /* controls */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 18px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); font-weight: 600; white-space: nowrap; transition: background .15s, transform .15s, box-shadow .15s; }
@@ -58,7 +59,9 @@ input.pin:not([type=checkbox]) { letter-spacing: .5em; font-size: 22px; font-wei
 
 /* anything sitting on the dark green */
 .hero, .side, .shell:not(.admin) .top { background: var(--forest); color: #fff; }
-.hero .mark, .side .mark, .top .mark { background: var(--lime); color: var(--forest); }
+/* on dark the mark needs no tile; crop its padding so it lines up with the text edge */
+:is(.hero, .side, .top) .mark { width: 32px; height: 32px; background: none; border-radius: 0; }
+:is(.hero, .side, .top) .mark .icon { width: 44px; height: 44px; margin: -6px; }
 :is(.hero, .side, .shell:not(.admin) .top) :focus-visible { outline-color: var(--lime); }
 :is(.hero, .side, .shell:not(.admin) .top) :is(.lang, .icon-btn) { color: #c3d3c9; }
 :is(.hero, .side, .shell:not(.admin) .top) :is(.lang, .icon-btn):hover { background: var(--forest-2); color: #fff; }
