@@ -150,8 +150,6 @@ input.pin:not([type=checkbox]) { letter-spacing: .5em; font-size: 22px; font-wei
 button.tick::after { content: ""; position: absolute; inset: -11px; }
 .tick .icon { width: 13px; height: 13px; stroke-width: 3.2; }
 button.tick:hover, button.tick[aria-expanded] { border-color: var(--green); box-shadow: 0 0 0 4px rgb(29 95 56 / .1); }
-.subs button.tick:hover { color: var(--green); }
-.subs .done button.tick:hover { color: #fff; }
 
 /* গোল চিহ্নের মেনু */
 [popover][role=menu] { position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 176px; border: 0; border-radius: 14px; background: #fff; color: var(--ink); box-shadow: 0 0 0 1px rgb(15 44 30 / .07), 0 16px 40px -10px rgb(15 44 30 / .32); transform-origin: 18px 0; animation: menu-in .2s var(--ease); }
@@ -165,6 +163,8 @@ button.tick:hover, button.tick[aria-expanded] { border-color: var(--green); box-
 [role=menu] .icon { width: 16px; height: 16px; color: var(--c); stroke-width: 2.4; }
 @keyframes menu-in { from { opacity: 0; transform: scale(.9) translateY(-4px); } }
 @keyframes menu-item { from { opacity: 0; transform: translateY(-6px); } }
+.subs .landed .tick { animation: tick-in .35s var(--ease); }
+@keyframes tick-in { from { transform: scale(.5); } 60% { transform: scale(1.18); } }
 .card.landed { animation: landed .5s var(--ease); }
 @keyframes landed { from { opacity: .2; transform: scale(.96); box-shadow: 0 0 0 3px rgb(29 95 56 / .28); } }
 .is-done .tick, .is-done button.tick:hover { background: var(--c-done); border-color: var(--c-done); color: #fff; }

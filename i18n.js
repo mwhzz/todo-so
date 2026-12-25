@@ -73,7 +73,7 @@ window.STRINGS = {
     pushNotReady: "The “notify” function isn't on Supabase yet. Follow the README, then try again.",
     pushFailed: "This browser couldn't turn on notifications. Try Chrome, or install the app first.",
     pushIos: "On iPhone, notifications work once Todo is on your Home Screen:",
-    subs: "Subtasks", subPh: "Add a subtask…", addSub: "Add subtask", removeSub: "Remove subtask", subDone: "Mark done", subUndone: "Mark not done",
+    subs: "Subtasks", subPh: "Add a subtask…", addSub: "Add subtask", removeSub: "Remove subtask", subDone: "Done", subUndone: "Not done",
     comments: "Comments", noComments: "No comments yet. Ask a question or share an update here.", commentPh: "Write a comment…", send: "Send", addImage: "Add image", imageAdded: "Image added", deleteComment: "Delete comment",
     profile: "My profile", photo: "Profile photo", choosePhoto: "Choose photo", changePhoto: "Change photo", removePhoto: "Remove photo", photoSaved: "Photo saved", photoRemoved: "Photo removed",
     account: "Change PIN", accountAdmin: "Change password", oldPin: "Current PIN", oldPassword: "Current password", newPassword: "New password (10 characters or more)", pinChanged: "Changed. Other devices are signed out.",

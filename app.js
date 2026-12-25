@@ -713,25 +713,28 @@
   // গোল চিহ্নে চাপলে নিজে থেকে কিছু হয় না; মেনু থেকে যেটা বাছা হয় সেটাই হয়
   let pressed = null;                     // মেনু খোলা অবস্থায় একই চিহ্নে চাপলে শুধু বন্ধ হবে, আবার খুলবে না
   function statusMenu(btn, t) {
-    if (pressed === t.id) { pressed = null; return; }
-    const old = document.querySelector(".status-menu");
-    if (old) { const same = old.dataset.for === t.id; old.close(); if (same) return; }
-    btn.setAttribute("aria-expanded", "true");
-    const pick = k => {
-      menu.close();
-      if (k === t.status) return;
+    const find = () => document.querySelector(`.card[data-id="${t.id}"] .tick`);
+    optionMenu(btn, { id: t.id, title: t.title, find, now: t.status, options: COLUMNS.map(k => [k, k, L.cols[k]]), pick: k => {
       move(t.id, k);
-      const card = document.querySelector(`.card[data-id="${t.id}"]`);
-      card?.classList.add("landed");
-      card?.querySelector(".tick")?.focus({ preventScroll: true });
-    };
-    const menu = h("div", { class: "status-menu", popover: "manual", role: "menu", "aria-label": `${t.title}: ${L.setStatus}`, "data-for": t.id },
-      COLUMNS.map((k, i) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(k === t.status), class: k, style: `--i:${i}`, onclick: () => pick(k) },
-        h("i", { class: "dot" }), h("span", {}, L.cols[k]), k === t.status && icon("check"))));
-    const outside = e => { 
+      find()?.closest(".card").classList.add("landed");
+      find()?.focus({ preventScroll: true });
+    } });
+  }
+  // options: [মান, রঙের class, লেখা]; find: বোর্ড নতুন করে আঁকা হলে একই চিহ্নটা আবার খুঁজে দেয়
+  function optionMenu(btn, { id, title, find, now, options, pick }) {
+    if (pressed === id) { pressed = null; return; }
+    const old = document.querySelector(".status-menu");
+    if (old) { const same = old.dataset.for === id; old.close(); if (same) return; }
+    btn.setAttribute("aria-expanded", "true");
+    const same = () => btn.isConnected ? btn : find();
+    const choose = k => { menu.close(); if (k === now) same()?.focus({ preventScroll: true }); else pick(k); };
+    const menu = h("div", { class: "status-menu", popover: "manual", role: "menu", "aria-label": `${title}: ${L.setStatus}`, "data-for": id },
+      options.map(([k, look, text], i) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(k === now), class: look, style: `--i:${i}`, onclick: () => choose(k) },
+        h("i", { class: "dot" }), h("span", {}, text), k === now && icon("check"))));
+    const outside = e => {
       if (menu.contains(e.target)) return;
       if (btn.contains(e.target)) {
-        pressed = t.id;
+        pressed = id;
         for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => setTimeout(() => pressed = null, 60), { once: true });
       }
       menu.close();
@@ -739,11 +742,11 @@
     const keys = e => {
       const all = [...menu.children], at = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (step) { e.preventDefault(); all[(at + step + all.length) % all.length].focus(); }
-      else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); menu.close(); (btn.isConnected ? btn : document.querySelector(`.card[data-id="${t.id}"] .tick`))?.focus(); }
+      else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); menu.close(); same()?.focus(); }
     };
     // চাপার সময় সামান্য নড়াচড়ায় বন্ধ হয় না, সত্যি স্ক্রল করলে হয়
-    const anchor = () => (btn.isConnected ? btn : document.querySelector(`.card[data-id="${t.id}"] .tick`))?.getBoundingClientRect();
-    const away = e => { const now = anchor(); if (e.type === "resize" || !now || Math.hypot(now.left - r.left, now.top - r.top) > 24) menu.close(); };
+    const anchor = () => same()?.getBoundingClientRect();
+    const away = e => { const at = anchor(); if (e.type === "resize" || !at || Math.hypot(at.left - r.left, at.top - r.top) > 24) menu.close(); };
     menu.close = () => {
       if (menu.closed) return;
       menu.closed = true; btn.removeAttribute("aria-expanded");
@@ -752,7 +755,7 @@
       setTimeout(() => menu.remove(), 140);
     };
     menu.addEventListener("keydown", keys);
-    document.body.append(menu); menu.showPopover();
+    (btn.closest("dialog") || document.body).append(menu); menu.showPopover();   // খোলা dialog এর বাইরে থাকলে চাপ দেওয়া যেত না
     // নিচে জায়গা না থাকলে উপরে খোলে
     const r = btn.getBoundingClientRect(), w = menu.offsetWidth, tall = menu.offsetHeight, up = r.bottom + 8 + tall > innerHeight - 8;
     menu.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + "px";
@@ -836,7 +839,7 @@
       h("button", { type: "button", class: "btn", title: L.addSub, "aria-label": L.addSub, onclick: () => go([input.value]) }, icon("plus"))) };
   }
   const subRow = (s, { toggle, remove }) => h("li", { class: s.done ? "done" : "" },
-    toggle ? h("button", { type: "button", class: "tick", role: "checkbox", "aria-checked": String(!!s.done), title: s.done ? L.subUndone : L.subDone, "aria-label": s.title, onclick: toggle }, icon("check"))
+    toggle ? h("button", { type: "button", class: "tick", "data-sub": s.id, "aria-haspopup": "menu", title: L.setStatus, "aria-label": `${s.title}: ${s.done ? L.subDone : L.subUndone}`, onclick: toggle }, icon("check"))
       : h("span", { class: "tick" }, icon("check")),
     h("span", {}, linkify(s.title)),
     remove && h("button", { type: "button", class: "icon-btn small", title: L.removeSub, "aria-label": `${L.removeSub}: ${s.title}`, onclick: remove }, icon("close")));
@@ -933,16 +936,19 @@
       const subs = t.subs || [];
       subHead.replaceChildren(L.subs, subs.length ? h("small", {}, subCount(subs)) : "");
       subList.replaceChildren(...subs.map(s => subRow(s, {
-        toggle: data.me.admin && (async () => {
-          s.done = !s.done; drawSubs();
-          subList.children[subs.indexOf(s)].querySelector("button").focus();
-          const res = await act("todo_sub_done", { p_id: s.id, p_done: s.done });
-          if (res.error) s.done = !s.done;
-          syncSubs();
-        }),
+        toggle: data.me.admin && (e => optionMenu(e.currentTarget, { id: s.id, title: s.title, now: !!s.done,
+          find: () => subList.querySelector(`[data-sub="${s.id}"]`), options: [[false, "list", L.subUndone], [true, "done", L.subDone]], pick: () => tickSub(s) })),
         remove: editable(t) && (async () => { await act("todo_sub_delete", { p_id: s.id }); syncSubs(); }),
       })));
     };
+    async function tickSub(s) {
+      s.done = !s.done; drawSubs();
+      const btn = subList.querySelector(`[data-sub="${s.id}"]`);
+      btn?.closest("li").classList.add("landed"); btn?.focus();
+      const res = await act("todo_sub_done", { p_id: s.id, p_done: s.done });
+      if (res.error) s.done = !s.done;
+      syncSubs();
+    }
     function syncSubs() {
       if (!d.open || !data) return;
       const at = [...subList.querySelectorAll("button")].indexOf(document.activeElement);
