@@ -3,29 +3,19 @@
   const { APP_NAME, SUPABASE_URL, SUPABASE_KEY } = window.CONFIG;
   const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
   const TOKEN = DEMO ? "todo-demo-token" : "todo-token";
-  const COLUMNS = [
-    ["list", "লিস্ট", "নতুন কাজ এখানে জমা হবে"],
-    ["high", "হাই প্রায়োরিটি", "জরুরি কোনো কাজ নেই"],
-    ["doing", "প্রসেসিং", "এখন কোনো কাজ চলছে না"],
-    ["done", "কমপ্লিট", "শেষ হওয়া কাজ এখানে থাকবে"],
-  ];
-  const ERRORS = {
-    bad_name: "নাম ২ থেকে ৪০ অক্ষরের মধ্যে দিন।",
-    bad_pin: "PIN ৩ বা ৪ সংখ্যার হতে হবে।",
-    wrong_pin: "PIN মেলেনি। আবার চেষ্টা করুন।",
-    name_taken: "এই নামে আগেই একজন আছেন। নামের সাথে অন্য কিছু যোগ করুন।",
-    full: "আর নতুন অ্যাকাউন্ট খোলা যাচ্ছে না। অ্যাডমিনকে জানান।",
-    too_many: "অনেক কাজ জমে আছে। আগেরগুলো শেষ হলে নতুন দিন।",
-    bad_task: "কাজের নাম দিন (সর্বোচ্চ ২০০ অক্ষর)।",
-    not_allowed: "কাজটা আর বদলানো যাচ্ছে না। হয়তো এটা শুরু হয়ে গেছে।",
-    network: "সংযোগ পাওয়া যাচ্ছে না। ইন্টারনেট দেখে আবার চেষ্টা করুন।",
-  };
+  const COLUMNS = ["list", "high", "doing", "done"];
+  let lang = localStorage.getItem("todo-lang") === "bn" ? "bn" : "en";
+  let L = window.STRINGS[lang];
 
   const $app = document.getElementById("app");
   const $toast = document.getElementById("toast");
-  const bn = n => Number(n).toLocaleString("bn-BD");
+  const num = n => Number(n).toLocaleString(L.locale);
   const digits = s => s.replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d));
-  const dayFmt = new Intl.DateTimeFormat("bn-BD", { day: "numeric", month: "short" });
+  const dayText = iso => new Date(iso + "T00:00").toLocaleDateString(L.locale, { day: "numeric", month: "short" });
+  const isoDay = (plus = 0) => {
+    const d = new Date(); d.setDate(d.getDate() + plus);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  };
 
   let data = null, snapshot = "", filter = null, query = "", version = 0, dragId = null;
 
@@ -46,6 +36,7 @@
     plus: "M12 5v14M5 12h14", check: "M6 12.5l4 4 8-9", up: "M12 19V5M6 11l6-6 6 6",
     clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2", edit: "M4 20h4L19 9l-4-4L4 16v4z",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
+    close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4",
   };
   function icon(name) {
@@ -65,8 +56,8 @@
   }
   function message(res) {
     return res.error === "locked"
-      ? `অনেকবার ভুল PIN দেওয়া হয়েছে। ${bn(res.minutes)} মিনিট পরে চেষ্টা করুন।`
-      : ERRORS[res.error] || "কিছু একটা সমস্যা হয়েছে। আবার চেষ্টা করুন।";
+      ? L.locked(num(res.minutes))
+      : L.errors[res.error] || L.errors.other;
   }
 
   // ---------- server ----------
@@ -116,8 +107,16 @@
     showLogin();
   }
   function showRetry(msg) {
-    $app.replaceChildren(h("main", { class: "login" }, h("div", { class: "login-box" }, logo(), h("p", {}, msg),
-      h("button", { class: "btn primary", onclick: () => refresh() }, "আবার চেষ্টা করুন"))));
+    $app.replaceChildren(h("main", { class: "login" }, h("div", { class: "login-box" }, logo(), h("p", { class: "error" }, msg),
+      h("button", { class: "btn primary", onclick: () => refresh() }, L.retry))));
+  }
+
+  function langButton(redraw) {
+    return h("button", { type: "button", class: "lang", lang: lang === "en" ? "bn" : "en", onclick: () => {
+      lang = lang === "en" ? "bn" : "en"; L = window.STRINGS[lang];
+      localStorage.setItem("todo-lang", lang); document.documentElement.lang = lang;
+      redraw();
+    } }, L.other);
   }
 
   // ---------- login ----------
@@ -127,45 +126,45 @@
     const pinIn = h("input", admin
       ? { id: "pin", type: "password", autocomplete: "current-password", required: true, maxlength: 72 }
       : { id: "pin", type: "password", inputmode: "numeric", autocomplete: "current-password", required: true, maxlength: 4, class: "pin" });
-    const submit = h("button", { class: "btn primary" }, "ঢুকুন");
+    const submit = h("button", { class: "btn primary" }, L.signIn);
     const fresh = h("div", { class: "fresh", hidden: true });
 
     async function login(create) {
       const pin = admin ? pinIn.value : digits(pinIn.value.trim());
       error.textContent = ""; fresh.hidden = true;
-      if (!admin && !/^\d{3,4}$/.test(pin)) { error.textContent = ERRORS.bad_pin; pinIn.focus(); return; }
+      if (!admin && !/^\d{3,4}$/.test(pin)) { error.textContent = L.errors.bad_pin; pinIn.focus(); return; }
       submit.disabled = true;
       const res = await rpc("todo_login", { p_name: nameIn.value, p_pin: pin, p_create: create });
       submit.disabled = false;
       if (res.token) { localStorage.setItem(TOKEN, res.token); return refresh(); }
       if (res.error === "no_user" && !admin) {
         fresh.replaceChildren(
-          h("p", {}, `“${nameIn.value.trim()}” নামে কেউ নেই। প্রথমবার এলে এই নাম আর PIN দিয়েই শুরু করুন। আগে এসে থাকলে নামের বানান দেখুন।`),
-          h("button", { type: "button", class: "btn", onclick: () => login(true) }, "নতুন হিসেবে শুরু করুন"));
+          h("p", {}, L.noUser(nameIn.value.trim())),
+          h("button", { type: "button", class: "btn", onclick: () => login(true) }, L.startNew));
         fresh.hidden = false;
         return;
       }
       error.textContent = res.error === "no_user" || (admin && res.error === "wrong_pin")
-        ? "নাম বা পাসওয়ার্ড মেলেনি।" : message(res);
+        ? L.badLogin : message(res);
     }
     $app.replaceChildren(h("main", { class: "login" },
       h("form", { class: "login-box", onsubmit: e => { e.preventDefault(); login(false); } },
-        logo(),
-        h("h1", {}, admin ? "অ্যাডমিন লগইন" : "আপনার কাজ দিন, অগ্রগতি দেখুন"),
-        h("label", { for: "name" }, "নাম"), nameIn,
-        h("label", { for: "pin" }, admin ? "পাসওয়ার্ড" : "PIN (৩ বা ৪ সংখ্যা)"), pinIn,
+        h("div", { class: "login-head" }, logo(), langButton(() => showLogin(admin, nameIn.value))),
+        h("h1", {}, admin ? L.adminTitle : L.clientTitle),
+        h("label", { for: "name" }, L.name), nameIn,
+        h("label", { for: "pin" }, admin ? L.password : L.pin), pinIn,
         error, submit, fresh,
-        !admin && h("p", { class: "hint" }, "প্রথমবার? পছন্দমতো একটা PIN দিন, পরে এই নাম আর PIN দিয়েই ঢুকবেন।"),
+        !admin && h("p", { class: "hint" }, L.firstTime),
         DEMO && h("p", { class: "demo-note" }, admin
-          ? "ডেমো: নাম admin, পাসওয়ার্ড admin12345" : "ডেমো: নাম রহিম, PIN 1234"),
+          ? L.demoAdmin : L.demoClient),
         h("button", { type: "button", class: "link", onclick: () => showLogin(!admin, nameIn.value) },
-          admin ? "ক্লায়েন্ট হিসেবে ঢুকুন" : "আমি অ্যাডমিন"))));
+          admin ? L.asClient : L.asAdmin))));
     nameIn.focus();
   }
 
   // ---------- board ----------
   const openCount = id => data.tasks.filter(t => t.status !== "done" && (!id || t.owner_id === id)).length;
-  const ownerName = id => id === data.me.id ? "আমার নিজের" : (data.clients.find(c => c.id === id) || {}).name || "";
+  const ownerName = id => id === data.me.id ? L.mine : (data.clients.find(c => c.id === id) || {}).name || "";
   function visible(status) {
     const q = query.trim().toLowerCase();
     const list = data.tasks.filter(t => t.status === status && (!filter || t.owner_id === filter) &&
@@ -179,23 +178,24 @@
     const pageY = window.scrollY;
     const searching = document.activeElement?.id === "search";
     const caret = searching && document.activeElement.selectionStart;
-    const search = h("input", { id: "search", type: "search", placeholder: "কাজ খুঁজুন", "aria-label": "কাজ খুঁজুন", value: query,
+    const search = h("input", { id: "search", type: "search", placeholder: L.search, "aria-label": L.search, value: query,
       oninput: e => { query = e.target.value; renderBoard(); } });
 
     $app.replaceChildren(h("div", { class: me.admin ? "shell admin" : "shell" },
       me.admin && sidebar(),
       h("main", { class: "main" },
-        DEMO && h("div", { class: "demo-bar" }, "ডেমো মোড: ডাটা শুধু এই ব্রাউজারে আছে, ক্লায়েন্টের কাজ আপনার কাছে আসবে না। README দেখে Supabase যোগ করুন।"),
+        DEMO && h("div", { class: "demo-bar" }, L.demoBar),
         h("header", { class: "top" },
           !me.admin && logo(),
           h("div", { class: "search" }, icon("search"), search),
+          langButton(render),
           h("span", { class: "who" }, me.name),
-          h("button", { class: "icon-btn", title: "লগআউট", "aria-label": "লগআউট",
+          h("button", { class: "icon-btn", title: L.signOut, "aria-label": L.signOut,
             onclick: async () => { await rpc("todo_logout"); signedOut(); } }, icon("out"))),
         h("div", { class: "bar" },
-          h("h1", {}, me.admin ? (filter ? ownerName(filter) : "সব কাজ") : "আমার কাজ"),
-          h("span", { class: "muted" }, `${bn(openCount(filter))}টি বাকি`),
-          h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), "নতুন কাজ")),
+          h("h1", {}, me.admin ? (filter ? ownerName(filter) : L.all) : L.myTasks),
+          h("span", { class: "muted" }, L.left(num(openCount(filter)))),
+          h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
         h("div", { class: "board" }))));
     renderBoard();
     document.querySelector(".board").scrollLeft = scroll;
@@ -207,26 +207,27 @@
     const row = (id, name, extra) => h("div", { class: "side-row" + (filter === id ? " on" : "") },
       h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; render(); } },
         h("i", { class: "gem " + (id ? colorOf(id) : "") }), h("span", {}, name),
-        h("b", {}, bn(openCount(id)))), extra);
+        h("b", {}, num(openCount(id)))), extra);
     return h("aside", { class: "side" }, logo(),
-      h("nav", { "aria-label": "ক্লায়েন্ট" },
-        row(null, "সব কাজ"), row(data.me.id, "আমার নিজের"),
-        h("h2", {}, "ক্লায়েন্ট"),
+      h("nav", { "aria-label": L.clients },
+        row(null, L.all), row(data.me.id, L.mine),
+        h("h2", {}, L.clients),
         data.clients.map(c => row(c.id, c.name,
-          h("button", { class: "icon-btn small", title: "PIN বদলান বা মুছুন", "aria-label": `${c.name}: PIN বদলান বা মুছুন`,
+          h("button", { class: "icon-btn small", title: L.keyTitle, "aria-label": `${c.name}: ${L.keyTitle}`,
             onclick: () => clientDialog(c) }, icon("key")))),
-        !data.clients.length && h("p", { class: "muted" }, "এখনো কেউ নেই। সাইটের লিংকটা ক্লায়েন্টকে পাঠান।")));
+        !data.clients.length && h("p", { class: "muted" }, L.noClients)));
   }
 
   function renderBoard() {
-    document.querySelector(".board").replaceChildren(...COLUMNS.map(([key, label, empty]) => {
+    document.querySelector(".board").replaceChildren(...COLUMNS.map(key => {
+      const label = L.cols[key];
       const tasks = visible(key);
       const list = h("div", { class: "cards" }, tasks.map((t, i) => card(t, tasks[i - 1])),
-        !tasks.length && h("p", { class: "empty" }, query ? "কিছু পাওয়া যায়নি" : empty));
+        !tasks.length && h("p", { class: "empty" }, query ? L.notFound : L.empty[key]));
       const col = h("section", { class: "col " + key, "aria-label": label },
-        h("h2", {}, h("i", { class: "dot" }), label, h("span", { class: "count" }, bn(tasks.length))), list,
+        h("h2", {}, h("i", { class: "dot" }), label, h("span", { class: "count" }, num(tasks.length))), list,
         (key === "list" || key === "high") &&
-          h("button", { class: "add", onclick: () => taskDialog(null, key === "high") }, icon("plus"), "কাজ যোগ করুন"));
+          h("button", { class: "add", onclick: () => taskDialog(null, key === "high") }, icon("plus"), L.add));
       if (data.me.admin) dropTarget(col, list, key);
       return col;
     }));
@@ -267,11 +268,11 @@
   function card(t, prev) {
     const { admin } = data.me, done = t.status === "done";
     const canEdit = admin || t.status === "list" || t.status === "high";
-    const now = new Date(), today = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    const today = isoDay();
     const late = t.due && !done && t.due < today;
     const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, draggable: admin ? "true" : null },
       admin
-        ? h("button", { class: "tick", title: done ? "আবার চালু করুন" : "কমপ্লিট করুন", "aria-label": `${t.title}: ${done ? "আবার চালু করুন" : "কমপ্লিট করুন"}`,
+        ? h("button", { class: "tick", title: done ? L.reopen : L.complete, "aria-label": `${t.title}: ${done ? L.reopen : L.complete}`,
             onclick: () => move(t.id, done ? "doing" : "done") }, icon("check"))
         : h("span", { class: "tick" }, icon("check")),
       h("div", { class: "body" },
@@ -279,13 +280,13 @@
         t.details && h("p", { class: "details" }, linkify(t.details)),
         admin && h("span", { class: "owner" }, h("i", { class: "gem " + colorOf(t.owner_id) }), ownerName(t.owner_id)),
         t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
-          dayFmt.format(new Date(t.due + "T00:00")) + (late ? " · সময় পেরিয়েছে" : t.due === today && !done ? " · আজ" : "")),
+          dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
         canEdit && h("div", { class: "tools" },
-          admin && h("select", { "aria-label": `${t.title}: কোথায় সরাবেন`, onchange: e => move(t.id, e.target.value) },
-            COLUMNS.map(([k, l]) => h("option", { value: k, selected: k === t.status }, l))),
-          admin && prev && !done && h("button", { class: "icon-btn small", title: "এক ধাপ আগে নিন", "aria-label": `${t.title}: এক ধাপ আগে নিন`,
+          admin && h("select", { "aria-label": `${t.title}: ${L.moveTo}`, onchange: e => move(t.id, e.target.value) },
+            COLUMNS.map(k => h("option", { value: k, selected: k === t.status }, L.cols[k]))),
+          admin && prev && !done && h("button", { class: "icon-btn small", title: L.moveUp, "aria-label": `${t.title}: ${L.moveUp}`,
             onclick: () => move(t.id, t.status, prev.id) }, icon("up")),
-          h("button", { class: "icon-btn small", title: "এডিট", "aria-label": `${t.title}: এডিট`, onclick: () => taskDialog(t) }, icon("edit")))));
+          h("button", { class: "icon-btn small", title: L.edit, "aria-label": `${t.title}: ${L.edit}`, onclick: () => taskDialog(t) }, icon("edit")))));
     if (admin) {
       el.addEventListener("dragstart", e => {
         dragId = t.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.title);
@@ -304,58 +305,84 @@
   }
   function taskDialog(t = null, high = false) {
     const admin = data.me.admin, early = !t || t.status === "list" || t.status === "high";
-    const title = h("input", { id: "t-title", required: true, maxlength: 200, value: t?.title || "", placeholder: "যেমন: ফেসবুক ব্যানার ডিজাইন" });
-    const details = h("textarea", { id: "t-details", rows: 4, maxlength: 4000, placeholder: "কী লাগবে, রেফারেন্স লিংক ইত্যাদি", value: t?.details || "" });
-    const due = h("input", { id: "t-due", type: "date", value: t?.due || "" });
-    const prio = h("input", { id: "t-high", type: "checkbox" });
-    prio.checked = t ? t.status === "high" : high;
+    const title = h("input", { id: "t-title", class: "t-title", required: true, maxlength: 200, autocomplete: "off", value: t?.title || "", placeholder: L.titlePh });
+    const details = h("textarea", { id: "t-details", rows: 4, maxlength: 4000, placeholder: L.detailsPh, value: t?.details || "" });
+    const optional = () => h("small", {}, L.optional);
+
+    const due = h("input", { id: "t-due", type: "date", value: t?.due || "", oninput: () => syncDue() });
+    const quick = [[L.today, 0], [L.tomorrow, 1], [L.week, 7]].map(([label, n]) =>
+      h("button", { type: "button", class: "chip", "data-day": isoDay(n), onclick: () => { due.value = isoDay(n); syncDue(); } }, label));
+    const clear = h("button", { type: "button", class: "icon-btn small", title: L.clear, "aria-label": L.clear,
+      onclick: () => { due.value = ""; syncDue(); due.focus(); } }, icon("close"));
+    const syncDue = () => {
+      quick.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.day === due.value)));
+      clear.hidden = !due.value;
+    };
+    syncDue();
+
+    const isHigh = t ? t.status === "high" : high;
+    const radio = (id, on) => { const r = h("input", { id, type: "radio", name: "priority" }); r.checked = on; return r; };
+    const prio = radio("t-high", isHigh);
+    const option = (input, cls, name, label, sub) => h("label", { class: "option " + cls }, input, icon(name),
+      h("span", {}, label, h("small", {}, sub)));
+
     const owner = admin && !t && h("select", { id: "t-owner" },
       [data.me, ...data.clients].map(c => h("option", { value: c.id, selected: c.id === filter }, ownerName(c.id))));
-    const save = h("button", { class: "btn primary" }, t ? "সেভ করুন" : "যোগ করুন");
-    const d = openDialog(h("form", { onsubmit: async e => {
+    const save = h("button", { class: "btn primary" }, !t && icon("plus"), t ? L.save : L.add);
+
+    const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
       e.preventDefault(); save.disabled = true;
       const res = await act("todo_save", { p_id: t?.id || null, p_title: title.value, p_details: details.value,
-        p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null }, t ? "সেভ হয়েছে" : "কাজ যোগ হয়েছে");
+        p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null }, t ? L.saved : L.added);
       save.disabled = false;
       if (!res.error) d.close();
     } },
-      h("h2", {}, t ? "কাজ এডিট" : "নতুন কাজ"),
-      h("label", { for: "t-title" }, "কাজের নাম"), title,
-      h("label", { for: "t-details" }, "বিস্তারিত (না দিলেও চলে)"), details,
-      owner && [h("label", { for: "t-owner" }, "কার কাজ"), owner],
-      h("label", { for: "t-due" }, "কবের মধ্যে লাগবে (না দিলেও চলে)"), due,
-      early && h("label", { class: "check" }, prio, "হাই প্রায়োরিটি, এটা জরুরি"),
-      h("div", { class: "actions" },
+      h("header", {},
+        h("div", {}, h("h2", { id: "t-head" }, t ? L.editTask : L.newTask),
+          t ? null : h("p", { class: "muted" }, admin ? L.subNewAdmin : L.subNew)),
+        h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.close() }, icon("close"))),
+      h("div", { class: "fields" },
+        h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
+        h("div", { class: "field" }, h("label", { for: "t-details" }, L.details, optional()), details),
+        early && h("fieldset", { class: "field" }, h("legend", {}, L.priority),
+          h("div", { class: "options" },
+            option(radio("t-normal", !isHigh), "normal", "list", L.normal, L.normalSub),
+            option(prio, "high", "flag", L.high, L.highSub))),
+        h("div", { class: "field" }, h("label", { for: "t-due" }, L.due, optional()),
+          h("div", { class: "due-row" }, quick, h("div", { class: "date" }, due, clear))),
+        owner && h("div", { class: "field" }, h("label", { for: "t-owner" }, L.owner), owner)),
+      h("footer", { class: "actions" },
         t && h("button", { type: "button", class: "btn danger", onclick: async () => {
-          if (!confirm(`“${t.title}” মুছে ফেলবেন?`)) return;
-          const res = await act("todo_delete", { p_id: t.id }, "মুছে ফেলা হয়েছে");
+          if (!confirm(L.confirmTask(t.title))) return;
+          const res = await act("todo_delete", { p_id: t.id }, L.deleted);
           if (!res.error) d.close();
-        } }, "মুছুন"),
-        h("button", { type: "button", class: "btn", onclick: () => d.close() }, "বাতিল"), save)));
+        } }, L.del),
+        h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)));
+    d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
     title.focus();
   }
   function clientDialog(c) {
     const pin = h("input", { id: "c-pin", inputmode: "numeric", maxlength: 4, class: "pin", autocomplete: "off", required: true });
     const d = openDialog(h("form", { onsubmit: async e => {
       e.preventDefault();
-      const res = await act("todo_client", { p_id: c.id, p_pin: digits(pin.value.trim()) }, "নতুন PIN সেট হয়েছে");
+      const res = await act("todo_client", { p_id: c.id, p_pin: digits(pin.value.trim()) }, L.pinSet);
       if (!res.error) d.close();
     } },
       h("h2", {}, c.name),
-      c.locked && h("p", { class: "error" }, "ভুল PIN এর কারণে লক হয়ে আছে। নতুন PIN দিলে খুলে যাবে।"),
-      h("label", { for: "c-pin" }, "নতুন PIN (৩ বা ৪ সংখ্যা)"), pin,
+      c.locked && h("p", { class: "error" }, L.lockedNote),
+      h("label", { for: "c-pin" }, L.newPin), pin,
       h("div", { class: "actions" },
         h("button", { type: "button", class: "btn danger", onclick: async () => {
-          if (!confirm(`${c.name} এবং তার সব কাজ মুছে যাবে। আর ফেরানো যাবে না। মুছবেন?`)) return;
-          const res = await act("todo_client", { p_id: c.id, p_delete: true }, "ক্লায়েন্ট মুছে ফেলা হয়েছে");
+          if (!confirm(L.confirmClient(c.name))) return;
+          const res = await act("todo_client", { p_id: c.id, p_delete: true }, L.clientDeleted);
           if (!res.error) d.close();
-        } }, "ক্লায়েন্ট মুছুন"),
-        h("button", { type: "button", class: "btn", onclick: () => d.close() }, "বাতিল"),
-        h("button", { class: "btn primary" }, "PIN বদলান"))));
+        } }, L.delClient),
+        h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel),
+        h("button", { class: "btn primary" }, L.changePin))));
   }
 
   // ---------- start ----------
-  document.title = APP_NAME;
+  document.title = APP_NAME; document.documentElement.lang = lang;
   const idle = () => data && !document.hidden && !dragId && !document.querySelector("dialog") && document.activeElement?.tagName !== "SELECT";
   setInterval(() => { if (idle()) refresh(true); }, 15000);
   document.addEventListener("visibilitychange", () => { if (idle()) refresh(true); });

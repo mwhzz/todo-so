@@ -1,6 +1,6 @@
 // ডেমো মোড: Supabase কনফিগার না করা পর্যন্ত setup.sql এর একই ফাংশনগুলো ব্রাউজারেই চালায়।
 window.demoRpc = (() => {
-  const KEY = "todo-demo";
+  const KEY = "todo-demo-en";
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
   const norm = s => s.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
   const seed = () => {
@@ -13,15 +13,15 @@ window.demoRpc = (() => {
     return {
       users: [
         { id: "a", name: "admin", secret: "admin12345", admin: true },
-        { id: "c1", name: "রহিম", secret: "1234" },
+        { id: "c1", name: "Rahim", secret: "1234" },
         { id: "c2", name: "Nadia", secret: "1234" },
       ],
       sessions: {},
       tasks: [
-        t("t1", "c1", "লোগোর রঙ বদলানো", "সবুজের বদলে নীল চাই", "high", day(1)),
-        t("t2", "c2", "ফেসবুক ব্যানার", "রেফারেন্স: https://example.com/banner", "list", day(5)),
-        t("t3", "c1", "মেনু কার্ড ডিজাইন", "দুই পাতার, A4 সাইজ", "doing", day(2)),
-        t("t4", "c2", "ভিজিটিং কার্ড", "", "done"),
+        t("t1", "c1", "Change the logo colour", "Blue instead of green", "high", day(1)),
+        t("t2", "c2", "Facebook banner", "Reference: https://example.com/banner", "list", day(5)),
+        t("t3", "c1", "Menu card design", "Two pages, A4 size", "doing", day(2)),
+        t("t4", "c2", "Business card", "", "done"),
       ],
     };
   };
