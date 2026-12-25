@@ -54,7 +54,8 @@
   }
   const linkify = text => text.split(/(https?:\/\/[^\s<>"]+)/g).map((part, i) =>
     i % 2 ? h("a", { href: part, target: "_blank", rel: "noopener noreferrer" }, part) : part);
-  // "• " দিয়ে শুরু লাইনগুলো আসল লিস্ট হিসেবে দেখায়, বাকিটা যেমন লেখা তেমনই
+  // "• " দিয়ে শুরু লাইনগুলো আসল লিস্ট হিসেবে দেখায়, বাকিটা যেমন লেখা তেমনই।
+  // পয়েন্টের ঠিক নিচের সাধারণ লাইন ওই পয়েন্টেরই অংশ; ফাঁকা লাইন দিলে লিস্ট শেষ
   const BULLET = "• ", isItem = /^\s*[•*-]\s+/, emptyItem = /^\s*•\s*$/;
   function rich(text) {
     const out = [];
@@ -64,50 +65,31 @@
       if (isItem.test(line)) {
         if (!ul) { flush(); out.push(ul = h("ul", {})); }
         ul.append(h("li", {}, linkify(line.replace(isItem, ""))));
-      } else { ul = null; plain.push(line); }
+      } else if (ul && line.trim()) ul.lastChild.append("\n", ...linkify(line.trim()));
+      else { ul = null; plain.push(line); }
     }
     flush();
     return out;
   }
-  // লেখার ঘরে লিস্ট: Enter চাপলে নতুন পয়েন্ট, ফাঁকা পয়েন্টে Enter চাপলে লিস্ট শেষ
+  // Enter চাপলে সাধারণ লেখাই চলে। "নতুন লিস্ট" চাপলে যে লাইনে আছি সেটা পয়েন্ট হয়, আগে থেকেই পয়েন্ট হলে নিচে নতুন পয়েন্ট
   function listArea(el) {
-    let on = el.value.trim() ? el.value.split("\n").some(l => isItem.test(l)) : localStorage.getItem("todo-list") !== "off", length = el.value.length;
-    const btn = h("button", { type: "button", class: "list-btn", title: L.listMode, onclick: () => {
-      on = !on; localStorage.setItem("todo-list", on ? "on" : "off");
-      el.value = clean().split("\n").map(l => !l.trim() ? l : on ? BULLET + l.replace(isItem, "") : l.replace(isItem, "")).join("\n");
-      draw(); el.focus();
-    } }, icon("list"), L.listMode);
-    const draw = () => { btn.setAttribute("aria-pressed", String(on)); length = el.value.length; };
-    const clean = () => el.value.split("\n").filter(l => !emptyItem.test(l)).join("\n").trim();
-    const put = text => {                 // execCommand এ লিখলে Ctrl+Z ঠিকমতো কাজ করে
-      if (!document.execCommand(text ? "insertText" : "delete", false, text)) el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+    let used = false;
+    el.addEventListener("focus", () => used = true);
+    const put = (from, to, text) => {     // execCommand এ লিখলে Ctrl+Z ঠিকমতো কাজ করে
+      el.setSelectionRange(from, to);
+      if (!document.execCommand(text ? "insertText" : "delete", false, text)) el.setRangeText(text, from, to, "end");
     };
-    const start = () => { if (on && !el.value) { el.value = BULLET; el.setSelectionRange(2, 2); } length = el.value.length; };
-    el.addEventListener("focus", start);
-    el.addEventListener("blur", () => { if (emptyItem.test(el.value)) el.value = ""; length = el.value.length; });
-    let busy = false;
-    el.addEventListener("input", e => {
-      if (busy || e.isComposing) return;
-      const at = el.selectionStart, typed = /^insert(LineBreak|Paragraph)$/.test(e.inputType) || el.value.length === length + 1;
-      if (on && typed && el.value[at - 1] === "\n") {
-        const from = el.value.lastIndexOf("\n", at - 2) + 1, before = el.value.slice(from, at - 1);
-        busy = true;
-        if (emptyItem.test(before)) { el.setSelectionRange(from, at); put(""); }
-        else if (isItem.test(before)) put(BULLET);
-        busy = false;
-      }
-      start();
-    });
-    el.addEventListener("paste", e => {
-      const lines = (e.clipboardData?.getData("text/plain") || "").split(/\r?\n/).filter(l => l.trim());
-      if (!on || lines.length < 2) return;
-      e.preventDefault();
-      const line = el.value.slice(0, el.selectionStart).split("\n").pop();
-      busy = true; put((line.trim() ? "" : BULLET) + lines.map(l => l.trim().replace(isItem, "")).join("\n" + BULLET)); busy = false;
-      length = el.value.length;
-    });
-    draw();
-    return { btn, clean };
+    const btn = h("button", { type: "button", class: "list-btn", onmousedown: e => e.preventDefault(), onclick: () => {
+      const v = el.value, a = used ? el.selectionStart : v.length, b = used ? el.selectionEnd : v.length;
+      const from = a ? v.lastIndexOf("\n", a - 1) + 1 : 0, end = v.indexOf("\n", b), to = end < 0 ? v.length : end;
+      const lines = v.slice(from, to).split("\n");
+      el.focus();
+      if (lines.length > 1) put(from, to, lines.map(l => !l.trim() || isItem.test(l) ? l : BULLET + l.trim()).join("\n"));
+      else if (emptyItem.test(lines[0])) put(from, to, "");
+      else if (isItem.test(lines[0])) put(to, to, "\n" + BULLET);
+      else put(from, to, BULLET + lines[0].trim());
+    } }, icon("list"), L.newList);
+    return { btn, clean: () => el.value.split("\n").filter(l => !emptyItem.test(l)).join("\n").trim() };
   }
   // একটা কাজের লাইন আর তার পাশ দিয়ে ওঠা টিক, মিলে "T"। একই আঁকা icons/ আর favicon এও আছে
   function logo() {
