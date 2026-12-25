@@ -149,7 +149,24 @@ input.pin:not([type=checkbox]) { letter-spacing: .5em; font-size: 22px; font-wei
 .tick { position: relative; width: 22px; height: 22px; margin-top: 1px; border: 1.8px solid #9fada4; border-radius: 50%; display: grid; place-items: center; color: transparent; flex: none; transition: .15s; }
 button.tick::after { content: ""; position: absolute; inset: -11px; }
 .tick .icon { width: 13px; height: 13px; stroke-width: 3.2; }
-button.tick:hover { border-color: var(--green); color: var(--green); }
+button.tick:hover, button.tick[aria-expanded] { border-color: var(--green); box-shadow: 0 0 0 4px rgb(29 95 56 / .1); }
+.subs button.tick:hover { color: var(--green); }
+.subs .done button.tick:hover { color: #fff; }
+
+/* গোল চিহ্নের মেনু */
+[popover][role=menu] { position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 176px; border: 0; border-radius: 14px; background: #fff; color: var(--ink); box-shadow: 0 0 0 1px rgb(15 44 30 / .07), 0 16px 40px -10px rgb(15 44 30 / .32); transform-origin: 18px 0; animation: menu-in .2s var(--ease); }
+[popover][role=menu].up { transform-origin: 18px 100%; }
+[popover][role=menu].closing { opacity: 0; transform: scale(.95); transition: opacity .13s, transform .13s; animation: none; }
+[role=menu] button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 6px 12px; border-radius: 10px; font-size: 15px; font-weight: 500; text-align: left; transition: background .15s; animation: menu-item .26s var(--ease) backwards; animation-delay: calc(var(--i) * 32ms); }
+[role=menu] button span { flex: 1; }
+[role=menu] button:hover, [role=menu] button:focus-visible { background: color-mix(in srgb, var(--c) 10%, #fff); outline: 0; }
+[role=menu] .dot { width: 9px; height: 9px; box-shadow: none; transition: transform .2s var(--ease); }
+[role=menu] button:hover .dot { transform: scale(1.35); }
+[role=menu] .icon { width: 16px; height: 16px; color: var(--c); stroke-width: 2.4; }
+@keyframes menu-in { from { opacity: 0; transform: scale(.9) translateY(-4px); } }
+@keyframes menu-item { from { opacity: 0; transform: translateY(-6px); } }
+.card.landed { animation: landed .5s var(--ease); }
+@keyframes landed { from { opacity: .2; transform: scale(.96); box-shadow: 0 0 0 3px rgb(29 95 56 / .28); } }
 .is-done .tick, .is-done button.tick:hover { background: var(--c-done); border-color: var(--c-done); color: #fff; }
 .is-done { background: #f6f9f5; box-shadow: 0 0 0 1px rgb(15 44 30 / .05); }
 .body { flex: 1; min-width: 0; }

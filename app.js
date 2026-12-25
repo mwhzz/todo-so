@@ -710,6 +710,58 @@
     return act("todo_move", { p_id: id, p_status: status, p_before: before });
   }
 
+  // গোল চিহ্নে চাপলে নিজে থেকে কিছু হয় না; মেনু থেকে যেটা বাছা হয় সেটাই হয়
+  let pressed = null;                     // মেনু খোলা অবস্থায় একই চিহ্নে চাপলে শুধু বন্ধ হবে, আবার খুলবে না
+  function statusMenu(btn, t) {
+    if (pressed === t.id) { pressed = null; return; }
+    const old = document.querySelector(".status-menu");
+    if (old) { const same = old.dataset.for === t.id; old.close(); if (same) return; }
+    btn.setAttribute("aria-expanded", "true");
+    const pick = k => {
+      menu.close();
+      if (k === t.status) return;
+      move(t.id, k);
+      const card = document.querySelector(`.card[data-id="${t.id}"]`);
+      card?.classList.add("landed");
+      card?.querySelector(".tick")?.focus({ preventScroll: true });
+    };
+    const menu = h("div", { class: "status-menu", popover: "manual", role: "menu", "aria-label": `${t.title}: ${L.setStatus}`, "data-for": t.id },
+      COLUMNS.map((k, i) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(k === t.status), class: k, style: `--i:${i}`, onclick: () => pick(k) },
+        h("i", { class: "dot" }), h("span", {}, L.cols[k]), k === t.status && icon("check"))));
+    const outside = e => { 
+      if (menu.contains(e.target)) return;
+      if (btn.contains(e.target)) {
+        pressed = t.id;
+        for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => setTimeout(() => pressed = null, 60), { once: true });
+      }
+      menu.close();
+    };
+    const keys = e => {
+      const all = [...menu.children], at = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (step) { e.preventDefault(); all[(at + step + all.length) % all.length].focus(); }
+      else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); menu.close(); (btn.isConnected ? btn : document.querySelector(`.card[data-id="${t.id}"] .tick`))?.focus(); }
+    };
+    // চাপার সময় সামান্য নড়াচড়ায় বন্ধ হয় না, সত্যি স্ক্রল করলে হয়
+    const anchor = () => (btn.isConnected ? btn : document.querySelector(`.card[data-id="${t.id}"] .tick`))?.getBoundingClientRect();
+    const away = e => { const now = anchor(); if (e.type === "resize" || !now || Math.hypot(now.left - r.left, now.top - r.top) > 24) menu.close(); };
+    menu.close = () => {
+      if (menu.closed) return;
+      menu.closed = true; btn.removeAttribute("aria-expanded");
+      document.removeEventListener("pointerdown", outside, true); removeEventListener("scroll", away, true); removeEventListener("resize", away);
+      menu.classList.add("closing"); menu.classList.remove("status-menu"); menu.inert = true;
+      setTimeout(() => menu.remove(), 140);
+    };
+    menu.addEventListener("keydown", keys);
+    document.body.append(menu); menu.showPopover();
+    // নিচে জায়গা না থাকলে উপরে খোলে
+    const r = btn.getBoundingClientRect(), w = menu.offsetWidth, tall = menu.offsetHeight, up = r.bottom + 8 + tall > innerHeight - 8;
+    menu.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + "px";
+    menu.style.top = Math.max(8, up ? r.top - tall - 8 : r.bottom + 8) + "px";
+    menu.classList.toggle("up", up);
+    (menu.querySelector("[aria-checked=true]") || menu.firstChild).focus({ preventScroll: true });
+    document.addEventListener("pointerdown", outside, true); addEventListener("scroll", away, true); addEventListener("resize", away);
+  }
+
   // ---------- নতুন কী এসেছে ----------
   // প্রতি কাজের শেষ দেখা অবস্থা [status, কমেন্ট, ছবি] এই ডিভাইসেই থাকে
   let seen = null;
@@ -797,8 +849,8 @@
     const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, style: `--i:${Math.min(i, 8)}`, draggable: admin && !coarse ? "true" : null,
       onclick: e => { if (!e.target.closest("button, select, a")) detailDialog(t.id); } },
       admin
-        ? h("button", { class: "tick", title: done ? L.reopen : L.complete, "aria-label": `${t.title}: ${done ? L.reopen : L.complete}`,
-            onclick: () => move(t.id, done ? "doing" : "done") }, icon("check"))
+        ? h("button", { class: "tick", title: L.setStatus, "aria-label": `${t.title}: ${L.setStatus}`, "aria-haspopup": "menu",
+            onclick: e => statusMenu(e.currentTarget, t) }, icon("check"))
         : h("span", { class: "tick" }, icon("check")),
       h("div", { class: "body" },
         h("span", { class: "fresh-tag", hidden: true }),
@@ -1226,7 +1278,7 @@
 
   // ---------- start ----------
   document.title = APP_NAME; document.documentElement.lang = lang;
-  const idle = () => data && !dragId && !document.querySelector("dialog") && document.activeElement?.tagName !== "SELECT";
+  const idle = () => data && !dragId && !document.querySelector(".status-menu") && !document.querySelector("dialog") && document.activeElement?.tagName !== "SELECT";
   // ট্যাব পেছনে থাকলেও মিনিটে একবার দেখি, যাতে ট্যাবের নামে (১) এর মতো সংখ্যা আসে
   let tick = 0;
   setInterval(() => { if (idle() && (!document.hidden || ++tick % 4 === 0)) refresh(true); }, 15000);
