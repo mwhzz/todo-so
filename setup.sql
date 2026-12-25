@@ -17,6 +17,9 @@ create table if not exists public.todo_users (
   locked_until timestamptz,
   created_at timestamptz not null default now()
 );
+-- প্রোফাইলের ছবি। ছবি বদলালে photo_id ও বদলায়, তাই ব্রাউজার পুরনোটা দেখায় না
+alter table public.todo_users add column if not exists photo bytea;
+alter table public.todo_users add column if not exists photo_id uuid;
 create table if not exists public.todo_sessions (
   token_hash text primary key,
   user_id uuid not null references public.todo_users(id) on delete cascade,
@@ -216,10 +219,11 @@ begin
   return json_build_object(
     'images', true,
     'comments', true,
+    'photos', true,
     'push', json_build_object('key', (select public_key from public.todo_push_config)),
-    'me', json_build_object('id', me.id, 'name', me.name, 'admin', me.is_admin),
+    'me', json_build_object('id', me.id, 'name', me.name, 'admin', me.is_admin, 'photo_id', me.photo_id),
     'clients', case when me.is_admin then (
-      select coalesce(json_agg(json_build_object('id', id, 'name', name,
+      select coalesce(json_agg(json_build_object('id', id, 'name', name, 'photo_id', photo_id,
                'locked', coalesce(locked_until > now(), false)) order by created_at), '[]'::json)
       from public.todo_users where not is_admin) else '[]'::json end,
     'companies', (
@@ -415,7 +419,35 @@ begin
         where i.id = any(p_ids[1:60]) and (me.is_admin or t.owner_id = me.id)
       union all
       select o.logo_id, o.logo from public.todo_companies o
-        where o.logo_id = any(p_ids[1:60]) and (me.is_admin or o.owner_id = me.id)) x));
+        where o.logo_id = any(p_ids[1:60]) and (me.is_admin or o.owner_id = me.id)
+      union all     -- অ্যাডমিনের ছবি সবাই দেখে, ক্লায়েন্টের ছবি শুধু সে নিজে আর অ্যাডমিন
+      select u.photo_id, u.photo from public.todo_users u
+        where u.photo_id = any(p_ids[1:60]) and (me.is_admin or u.is_admin or u.id = me.id)) x));
+end $$;
+
+-- ---------- প্রোফাইলের ছবি ----------
+-- p_photo: নতুন JPEG (base64), খালি হলে ছবি বাদ। p_user শুধু অ্যাডমিন দিতে পারে
+create or replace function public.todo_photo(p_token text, p_photo text, p_user uuid default null)
+returns json language plpgsql security definer set search_path = '' as $$
+declare
+  me public.todo_users := public.todo_me(p_token);
+  d bytea;
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if p_user is not null and p_user <> me.id and not me.is_admin then
+    return json_build_object('error','not_allowed');
+  end if;
+  if coalesce(p_photo,'') <> '' then
+    if length(p_photo) > 90000 then return json_build_object('error','bad_image'); end if;
+    begin d := decode(p_photo, 'base64');
+    exception when others then return json_build_object('error','bad_image');
+    end;
+    if substring(d from 1 for 3) <> '\xffd8ff'::bytea then return json_build_object('error','bad_image'); end if;
+  end if;
+  update public.todo_users set photo = d, photo_id = case when d is not null then gen_random_uuid() end
+    where id = coalesce(p_user, me.id);
+  if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
 end $$;
 
 -- ---------- কোম্পানি ----------
@@ -486,7 +518,7 @@ begin
     return json_build_object('error','not_allowed');
   end if;
   return json_build_object('comments', (
-    select coalesce(json_agg(json_build_object('id', c.id, 'author_id', c.author_id, 'name', u.name,
+    select coalesce(json_agg(json_build_object('id', c.id, 'author_id', c.author_id, 'name', u.name, 'photo_id', u.photo_id,
              'body', c.body, 'created_at', c.created_at) order by c.created_at), '[]'::json)
     from public.todo_comments c join public.todo_users u on u.id = c.author_id where c.task_id = p_task));
 end $$;
@@ -624,6 +656,7 @@ grant execute on function
   public.todo_login(text,text,boolean), public.todo_logout(text), public.todo_board(text),
   public.todo_save(text,uuid,text,text,date,boolean,uuid,uuid), public.todo_move(text,uuid,text,uuid),
   public.todo_image_add(text,uuid,text,text), public.todo_image_delete(text,uuid),
+  public.todo_photo(text,text,uuid),
   public.todo_company_save(text,uuid,text,text,text,uuid), public.todo_company_delete(text,uuid),
   public.todo_comment_list(text,uuid), public.todo_comment_add(text,uuid,text),
   public.todo_comment_delete(text,uuid), public.todo_set_pin(text,text,text),

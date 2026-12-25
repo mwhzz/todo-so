@@ -54,9 +54,9 @@ window.demoRpc = (() => {
       todo_logout() { delete db.sessions[a.p_token]; return { ok: true }; },
       todo_board() {
         return {
-          images: true, comments: true,
-          me: { id: me.id, name: me.name, admin: !!me.admin },
-          clients: me.admin ? db.users.filter(u => !u.admin).map(u => ({ id: u.id, name: u.name, locked: false })) : [],
+          images: true, comments: true, photos: true,
+          me: { id: me.id, name: me.name, admin: !!me.admin, photo_id: me.photo_id || null },
+          clients: me.admin ? db.users.filter(u => !u.admin).map(u => ({ id: u.id, name: u.name, photo_id: u.photo_id || null, locked: false })) : [],
           companies: db.companies.filter(c => me.admin || c.owner_id === me.id).map(({ logo, ...c }) => c),
           tasks: db.tasks.filter(t => me.admin || t.owner_id === me.id)
             .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id).map(i => i.id),
@@ -101,7 +101,12 @@ window.demoRpc = (() => {
       },
       todo_image_delete() { db.images = db.images.filter(i => i.id !== a.p_id); return { ok: true }; },
       todo_image() { const i = db.images.find(x => x.id === a.p_id); return i ? { data: i.data } : err("not_allowed"); },
-      todo_thumbs() { return { thumbs: Object.fromEntries([...db.companies.map(c => ({ id: c.logo_id, thumb: c.logo })), ...db.images].filter(i => a.p_ids.includes(i.id)).map(i => [i.id, i.thumb])) }; },
+      todo_thumbs() { return { thumbs: Object.fromEntries([...db.companies.map(c => ({ id: c.logo_id, thumb: c.logo })), ...db.users.map(u => ({ id: u.photo_id, thumb: u.photo })), ...db.images].filter(i => a.p_ids.includes(i.id)).map(i => [i.id, i.thumb])) }; },
+      todo_photo() {
+        if (a.p_user && a.p_user !== me.id && !me.admin) return err("not_allowed");
+        Object.assign(db.users.find(u => u.id === (a.p_user || me.id)), { photo: a.p_photo, photo_id: a.p_photo ? uid() : null });
+        return { ok: true };
+      },
       todo_company_save() {
         const own = (me.admin && a.p_owner) || me.id, name = a.p_name.trim();
         let c = db.companies.find(x => x.id === a.p_id);
@@ -119,7 +124,7 @@ window.demoRpc = (() => {
       },
       todo_comment_list() {
         return { comments: db.comments.filter(c => c.task_id === a.p_task)
-          .map(c => ({ ...c, name: db.users.find(u => u.id === c.author_id)?.name || "" })) };
+          .map(c => { const u = db.users.find(u => u.id === c.author_id); return { ...c, name: u?.name || "", photo_id: u?.photo_id || null }; }) };
       },
       todo_comment_add() {
         if (!a.p_body.trim()) return err("bad_comment");

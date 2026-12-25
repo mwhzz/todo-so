@@ -62,7 +62,9 @@
     return h("div", { class: "logo" }, h("span", { class: "mark" }, line), APP_NAME);
   }
   const colorOf = id => "h" + [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
-  const avatar = (id, name) => h("span", { class: "avatar " + colorOf(id), "aria-hidden": "true" }, [...name.trim()][0] || "?");
+  const photoOf = id => (id === data.me.id ? data.me : data.clients.find(c => c.id === id))?.photo_id;
+  const avatar = (id, name, photo = photoOf(id)) => h("span", { class: "avatar " + (photo ? "pic" : colorOf(id)), "aria-hidden": "true" },
+    photo ? thumbImg(photo) : [...name.trim()][0] || "?");
   function toast(msg, action) {
     // popover হিসেবে দেখাই, নইলে খোলা ফর্মের নিচে ঢাকা পড়ে
     const top = "showPopover" in $toast;
@@ -176,12 +178,13 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  async function shrinkLogo(file) {
+  // চারকোনা ছোট ছবি। লোগো পুরোটা ধরে, আর মানুষের ছবি (cover) মাঝখান থেকে কেটে পুরো ঘর ভরে
+  async function shrinkSquare(file, cover) {
     const url = URL.createObjectURL(file);
     try {
       const img = new Image(); img.src = url; await img.decode();
       const c = document.createElement("canvas"), g = c.getContext("2d"), side = c.width = c.height = 256;
-      const w = img.naturalWidth, t = img.naturalHeight, k = side / Math.max(w, t);
+      const w = img.naturalWidth, t = img.naturalHeight, k = side / Math[cover ? "min" : "max"](w, t);
       if (!w || !t) throw new Error("empty image");
       g.fillStyle = "#fff"; g.fillRect(0, 0, side, side);
       g.drawImage(img, (side - w * k) / 2, (side - t * k) / 2, w * k, t * k);
@@ -427,7 +430,7 @@
           !me.admin && logo(),
           h("div", { class: "search" }, icon("search"), search),
           installButton(true), langButton(render),
-          h(data.comments ? "button" : "span", { class: "who", title: data.comments ? `${me.name}: ${me.admin ? L.accountAdmin : L.account}` : me.name,
+          h(data.comments ? "button" : "span", { class: "who", title: data.comments ? `${me.name}: ${data.photos ? L.profile : me.admin ? L.accountAdmin : L.account}` : me.name,
             onclick: data.comments ? accountDialog : null }, avatar(me.id, me.name), h("span", {}, me.name)),
           h("button", { class: "icon-btn", title: L.signOut, "aria-label": L.signOut,
             onclick: async () => { await rpc("todo_logout"); signedOut(); } }, icon("out"))),
@@ -486,7 +489,7 @@
     };
     async function addFiles(files) {
       if (!files[0]) return;
-      try { logo = await shrinkLogo(files[0]); draw(); } catch (e) { console.warn("logo", e); toast(L.errors.bad_image); }
+      try { logo = await shrinkSquare(files[0]); draw(); } catch (e) { console.warn("logo", e); toast(L.errors.bad_image); }
     }
     const save = h("button", { class: "btn primary" }, c ? L.save : L.addCompany);
     const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
@@ -820,7 +823,7 @@
       talk.replaceChildren(...res.comments.map(c => {
         const me = c.author_id === data.me.id;
         return h("div", { class: "say" + (me ? " me" : "") },
-          !me && avatar(c.author_id, c.name),
+          !me && avatar(c.author_id, c.name, c.photo_id),
           h("div", { class: "bubble" }, h("p", {}, linkify(c.body)),
             h("small", {}, (me ? "" : c.name + " · ") + when(c.created_at),
               me && h("button", { type: "button", title: L.deleteComment, "aria-label": L.deleteComment, onclick: async () => {
@@ -883,6 +886,32 @@
     draw();
     return box;
   }
+  // ছবি বাছলেই সেভ হয়ে যায়, আলাদা Save লাগে না
+  function photoSection(id, name) {
+    const picker = h("input", { type: "file", accept: "image/*", hidden: true, class: "photo-file",
+      onchange: () => { const f = [...picker.files]; picker.value = ""; box.addFiles(f); } });
+    const row = h("div", { class: "photo-row" }), box = h("section", { class: "photo-set", "aria-label": L.photo }, picker, row);
+    let busy = false;
+    const draw = () => row.replaceChildren(
+      h("button", { type: "button", class: "photo-pick", disabled: busy, "aria-label": L.choosePhoto, onclick: () => picker.click() }, avatar(id, name), h("i", {}, icon("image"))),
+      h("div", { class: "photo-btns" },
+        h("button", { type: "button", class: "btn", disabled: busy, onclick: () => picker.click() }, photoOf(id) ? L.changePhoto : L.choosePhoto),
+        photoOf(id) ? h("button", { type: "button", class: "btn ghost", disabled: busy, onclick: () => save("") }, L.removePhoto) : ""));
+    async function save(photo) {
+      busy = true; draw();
+      await act("todo_photo", { p_photo: photo, p_user: id }, photo ? L.photoSaved : L.photoRemoved);
+      busy = false;
+      if (data) draw();
+    }
+    box.addFiles = async files => {
+      if (busy || !files[0]) return;
+      let photo;
+      try { photo = await shrinkSquare(files[0], true); } catch (e) { console.warn("photo", e); return toast(L.errors.bad_image); }
+      await save(photo);
+    };
+    draw();
+    return box;
+  }
   function accountDialog() {
     const { admin } = data.me;
     const field = (id, auto) => h("input", admin
@@ -891,7 +920,8 @@
     const old = field("a-old", "current-password"), next = field("a-new", "new-password"), error = h("p", { class: "error", role: "alert" });
     const value = el => admin ? el.value : digits(el.value.trim());
     const save = h("button", { class: "btn primary" }, L.save);
-    const d = openDialog(h("form", { onsubmit: async e => {
+    const photo = data.photos && photoSection(data.me.id, data.me.name);
+    const d = openDialog(photo && h("h2", {}, data.me.name), photo, h("form", { onsubmit: async e => {
       e.preventDefault(); error.textContent = ""; save.disabled = true;
       const res = await rpc("todo_set_pin", { p_old: value(old), p_new: value(next) });
       save.disabled = false;
@@ -899,13 +929,13 @@
       if (res.error) { error.textContent = admin && res.error === "wrong_pin" ? L.badLogin : message(res); return; }
       d.close(); toast(L.pinChanged);
     } },
-      h("h2", {}, admin ? L.accountAdmin : L.account),
+      h(photo ? "h3" : "h2", {}, admin ? L.accountAdmin : L.account),
       h("input", { type: "text", autocomplete: "username", value: data.me.name, hidden: true }),
       h("label", { for: "a-old" }, admin ? L.oldPassword : L.oldPin), old,
       h("label", { for: "a-new" }, admin ? L.newPassword : L.newPin), next, error,
       h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)),
       pushOffered() && pushSection());
-    old.focus();
+    if (photo) d.addFiles = photo.addFiles; else old.focus();
   }
 
   function taskDialog(t = null, high = false, files = []) {
@@ -1066,12 +1096,13 @@
   }
   function clientDialog(c) {
     const pin = h("input", { id: "c-pin", inputmode: "numeric", maxlength: 4, class: "pin", autocomplete: "off", required: true });
-    const d = openDialog(h("form", { onsubmit: async e => {
+    const photo = data.photos && photoSection(c.id, c.name);
+    const d = openDialog(photo && h("h2", {}, c.name), photo, h("form", { onsubmit: async e => {
       e.preventDefault();
       const res = await act("todo_client", { p_id: c.id, p_pin: digits(pin.value.trim()) }, L.pinSet);
       if (!res.error) d.close();
     } },
-      h("h2", {}, c.name),
+      !photo && h("h2", {}, c.name),
       c.locked && h("p", { class: "error" }, L.lockedNote),
       h("label", { for: "c-pin" }, L.newPin), pin,
       h("div", { class: "actions" },
@@ -1082,6 +1113,7 @@
         } }, L.delClient),
         h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel),
         h("button", { class: "btn primary" }, L.changePin))));
+    if (photo) d.addFiles = photo.addFiles;
   }
 
   // ---------- start ----------
