@@ -17,7 +17,7 @@
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
   };
 
-  let data = null, snapshot = "", filter = null, query = "", version = 0, dragId = null;
+  let data = null, snapshot = "", filter = null, query = "", version = 0, dragId = null, entered = false;
 
   // ---------- helpers ----------
   // সব লেখা text node হিসেবে বসে, তাই ক্লায়েন্টের লেখা থেকে HTML/script চলতে পারে না
@@ -36,6 +36,7 @@
     plus: "M12 5v14M5 12h14", check: "M6 12.5l4 4 8-9", up: "M12 19V5M6 11l6-6 6 6",
     clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2", edit: "M4 20h4L19 9l-4-4L4 16v4z",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
+    grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", user: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5",
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
     close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4",
@@ -51,6 +52,7 @@
     i % 2 ? h("a", { href: part, target: "_blank", rel: "noopener noreferrer" }, part) : part);
   const logo = () => h("div", { class: "logo" }, h("span", { class: "mark" }, icon("check")), APP_NAME);
   const colorOf = id => "h" + [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
+  const avatar = (id, name) => h("span", { class: "avatar " + colorOf(id), "aria-hidden": "true" }, [...name.trim()][0] || "?");
   function toast(msg) {
     $toast.textContent = msg; $toast.className = "show";
     clearTimeout(toast.t); toast.t = setTimeout(() => $toast.className = "", 4000);
@@ -103,7 +105,7 @@
   }
   function signedOut() {
     version++; localStorage.removeItem(TOKEN);
-    data = null; snapshot = ""; filter = null; query = "";
+    data = null; entered = false; snapshot = ""; filter = null; query = "";
     document.querySelectorAll("dialog").forEach(d => d.remove());
     showLogin();
   }
@@ -173,9 +175,11 @@
         ? L.badLogin : message(res);
     }
     $app.replaceChildren(h("main", { class: "login" },
-      h("form", { class: "login-box", onsubmit: e => { e.preventDefault(); login(false); } },
+      h("section", { class: "hero" },
         h("div", { class: "login-head" }, logo(), langButton(() => showLogin(admin, nameIn.value))),
         h("h1", {}, admin ? L.adminTitle : L.clientTitle),
+        h("ol", { class: "stages" }, COLUMNS.map(k => h("li", {}, L.cols[k], h("small", {}, L.stages[k]))))),
+      h("form", { class: "login-box", onsubmit: e => { e.preventDefault(); login(false); } },
         h("label", { for: "name" }, L.name), nameIn,
         h("label", { for: "pin" }, admin ? L.password : L.pin), pinIn,
         error, submit, fresh,
@@ -215,24 +219,35 @@
           !me.admin && logo(),
           h("div", { class: "search" }, icon("search"), search),
           installButton(true), langButton(render),
-          h("span", { class: "who" }, me.name),
+          h("span", { class: "who", title: me.name }, avatar(me.id, me.name), h("span", {}, me.name)),
           h("button", { class: "icon-btn", title: L.signOut, "aria-label": L.signOut,
             onclick: async () => { await rpc("todo_logout"); signedOut(); } }, icon("out"))),
         h("div", { class: "bar" },
-          h("h1", {}, me.admin ? (filter ? ownerName(filter) : L.all) : L.myTasks),
-          h("span", { class: "muted" }, L.left(num(openCount(filter)))),
-          h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
-        h("div", { class: "board" }))));
+          h("div", { class: "heading" },
+            h("h1", {}, me.admin ? (filter ? ownerName(filter) : L.all) : L.myTasks),
+            h("span", { class: "muted" }, L.left(num(openCount(filter))))),
+          h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask),
+          meter()),
+        h("div", { class: entered ? "board" : "board enter" }))));
+    entered = true;
     renderBoard();
     document.querySelector(".board").scrollLeft = scroll;
     window.scrollTo(0, pageY);
     if (searching) { search.focus(); search.setSelectionRange(caret, caret); }
   }
 
+  // কোন ধাপে কয়টা কাজ, এক নজরে (সংখ্যাগুলো কলামেও লেখা থাকে)
+  function meter() {
+    return h("div", { class: "meter", "aria-hidden": "true" }, COLUMNS.map(k => {
+      const n = data.tasks.filter(t => t.status === k && (!filter || t.owner_id === filter)).length;
+      return n > 0 && h("i", { class: k, style: `flex-grow:${n}` });
+    }));
+  }
+
   function sidebar() {
     const row = (id, name, extra) => h("div", { class: "side-row" + (filter === id ? " on" : "") },
       h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; render(); } },
-        h("i", { class: "gem " + (id ? colorOf(id) : "") }), h("span", {}, name),
+        !id ? icon("grid") : id === data.me.id ? icon("user") : avatar(id, name), h("span", {}, name),
         h("b", {}, num(openCount(id)))), extra);
     return h("aside", { class: "side" }, logo(),
       h("nav", { "aria-label": L.clients },
@@ -248,7 +263,7 @@
     document.querySelector(".board").replaceChildren(...COLUMNS.map(key => {
       const label = L.cols[key];
       const tasks = visible(key);
-      const list = h("div", { class: "cards" }, tasks.map((t, i) => card(t, tasks[i - 1])),
+      const list = h("div", { class: "cards" }, tasks.map((t, i) => card(t, tasks[i - 1], i)),
         !tasks.length && h("p", { class: "empty" }, query ? L.notFound : L.empty[key]));
       const col = h("section", { class: "col " + key, "aria-label": label },
         h("h2", {}, h("i", { class: "dot" }), label, h("span", { class: "count" }, num(tasks.length))), list,
@@ -291,12 +306,12 @@
     return act("todo_move", { p_id: id, p_status: status, p_before: before });
   }
 
-  function card(t, prev) {
+  function card(t, prev, i) {
     const { admin } = data.me, done = t.status === "done";
     const canEdit = admin || t.status === "list" || t.status === "high";
     const today = isoDay();
     const late = t.due && !done && t.due < today;
-    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, draggable: admin ? "true" : null },
+    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, style: `--i:${Math.min(i, 8)}`, draggable: admin ? "true" : null },
       admin
         ? h("button", { class: "tick", title: done ? L.reopen : L.complete, "aria-label": `${t.title}: ${done ? L.reopen : L.complete}`,
             onclick: () => move(t.id, done ? "doing" : "done") }, icon("check"))
@@ -304,9 +319,10 @@
       h("div", { class: "body" },
         h("h3", {}, t.title),
         t.details && h("p", { class: "details" }, linkify(t.details)),
-        admin && h("span", { class: "owner" }, h("i", { class: "gem " + colorOf(t.owner_id) }), ownerName(t.owner_id)),
-        t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
-          dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
+        h("div", { class: "meta" },
+          admin && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), ownerName(t.owner_id)),
+          t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
+          dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : ""))),
         canEdit && h("div", { class: "tools" },
           admin && h("select", { "aria-label": `${t.title}: ${L.moveTo}`, onchange: e => move(t.id, e.target.value) },
             COLUMNS.map(k => h("option", { value: k, selected: k === t.status }, L.cols[k]))),

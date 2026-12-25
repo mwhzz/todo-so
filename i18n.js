@@ -4,6 +4,7 @@ window.STRINGS = {
     locale: "en-GB", other: "বাংলা",
     cols: { list: "List", high: "High priority", doing: "Processing", done: "Completed" },
     empty: { list: "New tasks will show up here", high: "Nothing urgent", doing: "Nothing in progress", done: "Finished tasks will show up here" },
+    stages: { list: "We have your task", high: "Urgent work comes first", doing: "Work is under way", done: "Ready for you" },
     errors: {
       bad_name: "Use a name between 2 and 40 characters.",
       bad_pin: "The PIN must be 3 or 4 digits.",
@@ -48,6 +49,7 @@ window.STRINGS = {
     locale: "bn-BD", other: "English",
     cols: { list: "লিস্ট", high: "হাই প্রায়োরিটি", doing: "প্রসেসিং", done: "কমপ্লিট" },
     empty: { list: "নতুন কাজ এখানে জমা হবে", high: "জরুরি কোনো কাজ নেই", doing: "এখন কোনো কাজ চলছে না", done: "শেষ হওয়া কাজ এখানে থাকবে" },
+    stages: { list: "আপনার কাজ আমরা পেয়েছি", high: "জরুরি কাজ আগে হয়", doing: "কাজ চলছে", done: "আপনার জন্য তৈরি" },
     errors: {
       bad_name: "নাম ২ থেকে ৪০ অক্ষরের মধ্যে দিন।",
       bad_pin: "PIN ৩ বা ৪ সংখ্যার হতে হবে।",
