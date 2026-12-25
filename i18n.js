@@ -51,7 +51,7 @@ window.STRINGS = {
     newList: "New list", details: "Details", detailsPh: "Sizes, colours, text, reference links…", optional: "optional",
     tabs: { list: "List", high: "High", doing: "Processing", done: "Completed" }, stagesNav: "Stages",
     fresh: { new: "New", comment: "New comment", image: "New image", status: "Updated" },
-    newCount: n => `${n} new`, markSeen: "Mark all as seen", arrived: n => n === "1" ? "Something new on the board" : `${n} updates on the board`,
+    newCount: n => `${n} new`, markSeen: "Mark all as seen", inbox: "New messages", inboxPhoto: "Sent an image", inboxMore: n => `${n} more`, arrived: n => n === "1" ? "Something new on the board" : `${n} updates on the board`,
     moved: c => `Moved to ${c}`, undo: "Undo", discard: "You have unsaved changes. Close without saving?",
     showAll: n => `Show all ${n}`, showLess: "Show fewer", openTask: "Open task",
     push: {
@@ -140,7 +140,7 @@ window.STRINGS = {
     newList: "নতুন লিস্ট", details: "বিস্তারিত", detailsPh: "সাইজ, রঙ, লেখা, রেফারেন্স লিংক…", optional: "না দিলেও চলে",
     tabs: { list: "লিস্ট", high: "হাই", doing: "প্রসেসিং", done: "কমপ্লিট" }, stagesNav: "ধাপ",
     fresh: { new: "নতুন", comment: "নতুন কমেন্ট", image: "নতুন ছবি", status: "আপডেট" },
-    newCount: n => `${n}টি নতুন`, markSeen: "সব দেখা হয়েছে", arrived: n => `বোর্ডে ${n}টি নতুন আপডেট`,
+    newCount: n => `${n}টি নতুন`, markSeen: "সব দেখা হয়েছে", inbox: "নতুন মেসেজ", inboxPhoto: "একটা ছবি পাঠিয়েছে", inboxMore: n => `আরও ${n}টি`, arrived: n => `বোর্ডে ${n}টি নতুন আপডেট`,
     moved: c => `${c} এ সরানো হয়েছে`, undo: "ফেরান", discard: "লেখা সেভ হয়নি। সেভ না করেই বন্ধ করবেন?",
     showAll: n => `সব ${n}টি দেখুন`, showLess: "কম দেখুন", openTask: "কাজ খুলুন",
     push: {

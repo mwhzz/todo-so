@@ -55,6 +55,12 @@ window.demoRpc = (() => {
       },
       todo_logout() { delete db.sessions[a.p_token]; return { ok: true }; },
       todo_board() {
+        const inbox = id => {
+          const all = db.comments.filter(c => c.task_id === id), c = all.filter(c => c.author_id !== me.id).at(-1), u = c && db.users.find(u => u.id === c.author_id);
+          const since = db.seen?.[id]?.[me.id] || all.filter(c => c.author_id === me.id).at(-1)?.created_at || "";
+          return { unread: all.filter(c => c.author_id !== me.id && c.created_at > since).length,
+            last: c ? { id: c.author_id, name: u?.name || "", photo_id: u?.photo_id || null, text: c.body.slice(0, 160), at: c.created_at } : null };
+        };
         return {
           images: true, comments: true, photos: true, subs: true, chat: true, storage: me.admin ? localStorage.getItem(KEY)?.length || 0 : null,
           me: { id: me.id, name: me.name, admin: !!me.admin, photo_id: me.photo_id || null },
@@ -64,7 +70,7 @@ window.demoRpc = (() => {
             .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id && !i.comment_id).map(i => i.id),
               subs: db.subs.filter(s => s.task_id === t.id),
               comments: db.comments.filter(c => c.task_id === t.id).length,
-              last_by: db.comments.filter(c => c.task_id === t.id).at(-1)?.author_id || null })),
+              last_by: db.comments.filter(c => c.task_id === t.id).at(-1)?.author_id || null, ...inbox(t.id) })),
         };
       },
       todo_save() {

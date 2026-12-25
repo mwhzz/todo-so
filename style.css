@@ -323,6 +323,22 @@ button.who:hover { background: var(--well); }
 .push-set b { font-weight: 600; font-size: 15px; }
 .push-set .actions { margin: 0; }
 
+/* না-পড়া মেসেজ */
+.inbox { margin: 0 24px 12px; border: 1px solid #cfe3d7; border-radius: 8px; overflow: hidden; background: var(--tint); }
+.mail { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 12px; text-align: left; transition: background .12s; }
+.mail + * { border-top: 1px solid #d9e9df; }
+.mail:hover, .mail-more:hover { background: #e2efe7; }
+.mail:focus-visible, .mail-more:focus-visible { outline-offset: -2px; }
+.mail > .icon { color: var(--green); }
+.mail-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.mail-text > * { overflow: hidden; text-overflow: ellipsis; }
+.mail-text b { flex: none; max-width: 40%; font-weight: 600; }
+.mail-text small { flex: 0 1 auto; margin-left: auto; font-size: 13px; color: var(--muted); }
+.mail-text span { flex: 0 1 auto; }
+.mail time { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mail-n { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--green); color: #fff; font-size: 12px; font-style: normal; font-weight: 600; line-height: 18px; text-align: center; }
+.mail-more { width: 100%; min-height: 36px; padding: 0 12px 0 44px; text-align: left; color: var(--green); font-size: 14px; font-weight: 500; }
+
 /* companies */
 .companies { padding: 0 24px 12px; }
 .co-row { display: flex; gap: 2px; margin: 0 -24px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; }
@@ -545,6 +561,11 @@ body:has(dialog.detail) #toast { bottom: calc(84px + env(safe-area-inset-bottom)
   .btn { min-height: 40px; }
 }
 @media (max-width: 600px) {
+  .inbox { margin: 0 16px 10px; }
+  .mail { padding: 8px 12px; }
+  .mail-text { display: grid; gap: 0; line-height: 1.4; }
+  .mail-text b { max-width: none; font-size: 14px; }
+  .mail-text small { margin: 0; }
   .ask { align-items: flex-start; flex-wrap: wrap; padding: 10px 12px; }
   .ask > .icon { margin-top: 2px; }
   .ask div { width: 100%; padding-left: 27px; }

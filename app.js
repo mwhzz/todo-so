@@ -171,7 +171,7 @@
     version++; localStorage.removeItem(TOKEN);
     Object.keys(localStorage).filter(k => k.startsWith(DRAFT)).forEach(k => localStorage.removeItem(k));
     thumbs.clear(); full.clear(); wanted.clear(); loading.clear(); markDrop(null);
-    data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; company = null; query = ""; allDone = false;
+    data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; company = null; query = ""; allDone = inboxAll = false;
     document.title = APP_NAME; navigator.clearAppBadge?.().catch(() => {});
     document.querySelectorAll("dialog").forEach(d => d.remove());
     showLogin();
@@ -480,8 +480,9 @@
             h("h1", {}, me.admin ? (filter ? ownerName(filter) : L.all) : L.myTasks),
             h("span", { class: "muted" }, L.left(num(data.tasks.filter(t => t.status !== "done" && inScope(t)).length))),
             h("button", { class: "new-pill", hidden: true, title: L.markSeen, "aria-label": L.markSeen,
-              onclick: () => markSeen(data.tasks.map(t => t.id)) }, h("b", {}), icon("check"))),
+              onclick: () => markSeen(data.tasks.map(t => t.id), true) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
+        h("section", { class: "inbox", hidden: true, "aria-label": L.inbox, "aria-live": "polite" }),
         pushBanner(), companyBar(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
         h("div", { class: "board", onscroll: activeTab }))));
@@ -768,8 +769,10 @@
   const stateOf = t => [t.status, t.comments || 0, t.images?.length || 0];
   function whatsNew(t) {
     const old = seen?.[t.id], { me } = data;
-    if (!old) return seen && me.admin && t.owner_id !== me.id ? "new" : null;
-    if ((t.comments || 0) > old[1] && t.last_by !== me.id) return "comment";
+    if (seen && !old && me.admin && t.owner_id !== me.id) return "new";
+    if (t.unread > 0) return "comment";                  // সার্ভার জানে, তাই নতুন ফোনেও ঠিক থাকে
+    if (!old) return null;
+    if (t.unread == null && (t.comments || 0) > old[1] && t.last_by !== me.id) return "comment";
     if ((t.images?.length || 0) > old[2]) return "image";
     return !me.admin && t.status !== old[0] ? "status" : null;
   }
@@ -786,9 +789,13 @@
     mine.clear(); seen = next; saveSeen();
   }
   function saveSeen() { try { localStorage.setItem(seenKey(), JSON.stringify(seen)); } catch { /* জায়গা নেই */ } }
-  function markSeen(ids) {
+  function markSeen(ids, tell) {
     if (!seen) return;
-    data.tasks.filter(t => ids.includes(t.id)).forEach(t => seen[t.id] = stateOf(t));
+    version++;                            // পথে থাকা পুরনো উত্তর এসে আবার "নতুন" না বানায়
+    data.tasks.filter(t => ids.includes(t.id)).forEach(t => {
+      seen[t.id] = stateOf(t);
+      if (t.unread > 0) { t.unread = 0; if (tell) rpc("todo_comment_list", { p_task: t.id }); }
+    });
     saveSeen(); paintNew();
   }
   const newTasks = () => data.tasks.filter(whatsNew);
@@ -804,10 +811,32 @@
     document.querySelectorAll(".tabs button").forEach(el =>
       el.classList.toggle("has-new", fresh.some(t => t.status === el.dataset.key && inScope(t))));
     document.querySelectorAll("[data-co]").forEach(el => el.classList.toggle("has-new", fresh.some(t => t.company_id === el.dataset.co)));
+    paintInbox();
     const pill = document.querySelector(".new-pill");
     if (pill) { pill.hidden = !fresh.length; pill.querySelector("b").textContent = L.newCount(num(fresh.length)); }
     document.title = (fresh.length ? `(${fresh.length}) ` : "") + APP_NAME;
     if (navigator.setAppBadge) (fresh.length ? navigator.setAppBadge(fresh.length) : navigator.clearAppBadge()).catch(() => {});
+  }
+
+  // না-পড়া মেসেজ বোর্ডের সবার উপরে, লেখাসহ। চাপলে সোজা সেই কথায় যায়
+  const INBOX_SHOWN = 3;
+  let inboxAll = false;
+  function paintInbox() {
+    const box = document.querySelector(".inbox");
+    if (!box) return;
+    const at = t => t.last?.at || "", list = data.tasks.filter(t => whatsNew(t) === "comment" || t.unread > 0).sort((a, b) => at(b).localeCompare(at(a)));
+    const day = iso => { const d = new Date(iso); return d.toDateString() === new Date().toDateString()
+      ? d.toLocaleTimeString(L.locale, { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(L.locale, { day: "numeric", month: "short" }); };
+    const key = JSON.stringify([lang, inboxAll, list.map(t => [t.id, t.title, t.unread, t.last])]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key; box.hidden = !list.length;
+    box.replaceChildren(...(inboxAll ? list : list.slice(0, INBOX_SHOWN)).map(t => {
+      const m = t.last;
+      return h("button", { class: "mail", onclick: () => detailDialog(t.id, [], true) },
+        m ? avatar(m.id, m.name, m.photo_id) : icon("chat"),
+        h("span", { class: "mail-text" }, h("b", {}, m ? m.name : L.fresh.comment), m && h("span", {}, m.text || L.inboxPhoto), h("small", {}, t.title)),
+        t.unread > 1 && h("i", { class: "mail-n" }, num(t.unread)), m && h("time", {}, day(m.at)));
+    }), list.length > INBOX_SHOWN && !inboxAll ? h("button", { class: "mail-more", onclick: () => { inboxAll = true; paintInbox(); } }, L.inboxMore(num(list.length - INBOX_SHOWN))) : "");
   }
 
   function companyTag(t) {
@@ -902,7 +931,7 @@
     const task = () => data?.tasks.find(x => x.id === id);
     let t = task(), changed = false, sending = false, last = "";
     if (!t) return;
-    const readUpTo = seen?.[id]?.[1] ?? null;      // আগেরবার পর্যন্ত কয়টা কমেন্ট দেখা ছিল
+    const readUpTo = t.unread > 0 ? t.comments - t.unread : seen?.[id]?.[1] ?? null;      // আগেরবার পর্যন্ত কয়টা কমেন্ট দেখা ছিল
     markSeen([id]);
     const pics = h("div"), talkHead = h("h3", {}, L.comments), talk = h("div", { class: "talks", "aria-live": "polite" });
     const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "d-files",
@@ -1450,7 +1479,7 @@
   const idle = () => data && !dragId && !document.querySelector(".status-menu") && !document.querySelector("dialog") && document.activeElement?.tagName !== "SELECT";
   // ট্যাব পেছনে থাকলেও মিনিটে একবার দেখি, যাতে ট্যাবের নামে (১) এর মতো সংখ্যা আসে
   let tick = 0;
-  setInterval(() => { if (idle() && (!document.hidden || ++tick % 4 === 0)) refresh(true); }, 15000);
+  setInterval(() => { if (idle() && (!document.hidden || ++tick % 8 === 0)) refresh(true); }, 8000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && idle()) refresh(true); });
   if (localStorage.getItem(TOKEN)) refresh(); else showLogin();
 })();

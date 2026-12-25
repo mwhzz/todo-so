@@ -269,7 +269,16 @@ begin
                  from public.todo_subs b where b.task_id = todo_tasks.id),
                'comments', (select count(*) from public.todo_comments c where c.task_id = todo_tasks.id),
                'last_by', (select c.author_id from public.todo_comments c where c.task_id = todo_tasks.id
-                           order by c.created_at desc limit 1)) order by position, created_at), '[]'::json)
+                           order by c.created_at desc limit 1),
+               -- অন্যজনের কয়টা মেসেজ এখনো পড়া হয়নি, আর শেষটা কী
+               'unread', (select count(*) from public.todo_comments c where c.task_id = todo_tasks.id and c.author_id <> me.id
+                 and c.created_at > coalesce(
+                   (select s.seen_at from public.todo_seen s where s.task_id = todo_tasks.id and s.user_id = me.id),
+                   (select max(m.created_at) from public.todo_comments m where m.task_id = todo_tasks.id and m.author_id = me.id),
+                   '-infinity')),
+               'last', (select json_build_object('id', u.id, 'name', u.name, 'photo_id', u.photo_id, 'text', left(c.body, 160), 'at', c.created_at)
+                 from public.todo_comments c join public.todo_users u on u.id = c.author_id
+                 where c.task_id = todo_tasks.id and c.author_id <> me.id order by c.created_at desc limit 1)) order by position, created_at), '[]'::json)
       from public.todo_tasks where me.is_admin or owner_id = me.id));
 end $$;
 
