@@ -38,6 +38,7 @@
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
     logoLine: "M7.4 8.6h8.2", logoTick: "M10.6 18.4l5.4 5.4L24.6 8.6",
     grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", user: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5",
+    bell: "M6 16V11a6 6 0 0112 0v5l1.5 2h-15zM10 21h4",
     chat: "M5 5h14a1 1 0 011 1v9a1 1 0 01-1 1h-7l-5 4v-4H5a1 1 0 01-1-1V6a1 1 0 011-1z",
     image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7",
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
@@ -104,8 +105,8 @@
       if (!data) showRetry(message(res)); else if (!quiet) toast(message(res));
       return;
     }
-    const s = JSON.stringify(res);
-    if (s === snapshot) return;
+    const s = JSON.stringify(res), first = !data;
+    if (s === snapshot) return openPending();
     const before = data && seen ? newTasks().length : null;
     snapshot = s; data = res;
     syncSeen();
@@ -113,6 +114,8 @@
     render();
     const now = newTasks().length;
     if (before !== null && now > before && !toast.action) toast(L.arrived(num(now)));
+    openPending();
+    if (first && pushIsOn()) subscribe(data.push.key).catch(e => console.warn("push", e));
   }
   async function act(fn, args, ok) {
     version++;
@@ -247,14 +250,88 @@
         await p.prompt(); syncInstall();
       } }, icon("download"), !compact && L.install);
   }
-  function iosDialog() {
-    const d = openDialog(h("h2", {}, L.iosTitle), h("ol", { class: "steps" }, L.iosSteps.map(s => h("li", {}, s))),
+  function iosDialog(why) {
+    const d = openDialog(h("h2", {}, L.iosTitle), why && h("p", { class: "ios-why" }, why), h("ol", { class: "steps" }, L.iosSteps.map(s => h("li", {}, s))),
       h("div", { class: "actions" }, h("button", { class: "btn primary", onclick: () => d.close() }, L.close)));
   }
   addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; syncInstall(); });
   addEventListener("appinstalled", () => { installPrompt = null; syncInstall(); });
   if ("serviceWorker" in navigator && location.protocol.startsWith("http"))
     navigator.serviceWorker.register("sw.js").catch(e => console.warn("service worker", e));
+
+  // ---------- নোটিফিকেশন ----------
+  const NOTIFY = SUPABASE_URL.replace(/\/+$/, "") + "/functions/v1/notify";
+  const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && location.protocol.startsWith("http");
+  const pushFlag = () => "todo-push-" + data.me.id;
+  const pushIsOn = () => !!data.push && canPush && Notification.permission === "granted" && localStorage.getItem(pushFlag()) === "on";
+  // ক্লায়েন্ট চালু করতে পারে অ্যাডমিন একবার চালু করার পর
+  const pushOffered = () => !!data.push && (data.me.admin || !!data.push.key) && (canPush || (ios && !standalone));
+  const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  async function subscribe(key) {
+    const reg = await navigator.serviceWorker.ready, opts = { userVisibleOnly: true, applicationServerKey: key };
+    let sub;
+    try { sub = await reg.pushManager.subscribe(opts); }
+    catch (e) {                          // আগের অন্য key দিয়ে নেওয়া থাকলে নতুন করে নিই
+      const old = await reg.pushManager.getSubscription();
+      if (!old) throw e;
+      await old.unsubscribe(); sub = await reg.pushManager.subscribe(opts);
+    }
+    const res = await rpc("todo_push_on", { p_endpoint: sub.endpoint, p_p256dh: b64url(sub.getKey("p256dh")), p_auth: b64url(sub.getKey("auth")), p_lang: lang });
+    if (res.error) throw new Error(res.error);
+  }
+  async function pushKey() {
+    if (!data.me.admin) return data.push.key;
+    // মাঝখানে key আগে থেকে থাকলে সার্ভার পুরনোটাই ফেরত দেয়
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
+    const res = await rpc("todo_push_setup", { p_url: NOTIFY, p_apikey: SUPABASE_KEY, p_subject: location.origin,
+      p_public: b64url(await crypto.subtle.exportKey("raw", pair.publicKey)), p_private: (await crypto.subtle.exportKey("jwk", pair.privateKey)).d });
+    if (res.error) throw new Error(res.error);
+    return data.push.key = res.key;
+  }
+  async function pushOn() {
+    if (!canPush) { iosDialog(L.pushIos); return false; }
+    if (await Notification.requestPermission() !== "granted") { toast(L.pushDenied); return false; }
+    try {
+      const up = await fetch(NOTIFY, { headers: { apikey: SUPABASE_KEY } }).then(r => r.ok, () => false);
+      if (!up) { toast(L.pushNotReady); return false; }
+      await subscribe(await pushKey());
+    } catch (e) { console.error("push", e); toast(L.pushFailed); return false; }
+    localStorage.setItem(pushFlag(), "on");
+    await rpc("todo_push_test");
+    toast(L.pushEnabled); render();
+    return true;
+  }
+  async function pushOff() {
+    localStorage.setItem(pushFlag(), "no");
+    await rpc("todo_push_off");
+    const reg = await navigator.serviceWorker.ready;
+    await (await reg.pushManager.getSubscription())?.unsubscribe();
+    toast(L.pushDisabled); render();
+  }
+  function pushBanner() {
+    if (!pushOffered() || localStorage.getItem(pushFlag()) || (canPush && Notification.permission === "denied")) return false;
+    const on = h("button", { class: "btn", onclick: async () => { on.disabled = true; await pushOn(); on.disabled = false; } }, L.turnOn);
+    return h("div", { class: "ask" }, icon("bell"), h("p", {}, data.me.admin ? L.pushAskAdmin : L.pushAsk), h("div", {}, on,
+      h("button", { class: "icon-btn", title: L.notNow, "aria-label": L.notNow, onclick: () => { localStorage.setItem(pushFlag(), "no"); render(); } }, icon("close"))));
+  }
+
+  // নোটিফিকেশনে চাপলে সেই কাজটাই খোলে, লগইন লাগলে লগইনের পরে
+  let pending = /^#task=([\w-]+)$/.exec(location.hash)?.[1] || null;
+  if (pending) history.replaceState(null, "", location.pathname + location.search);
+  function openPending() {
+    if (!pending || !data) return;
+    const id = pending, busy = [...document.querySelectorAll("dialog")];
+    if (busy.some(d => d.dirty?.())) return;      // লেখা হারাবে না; ফর্ম বন্ধ হলে পরে খোলা যাবে
+    pending = null;
+    busy.forEach(d => d.close());
+    detailDialog(id);
+  }
+  navigator.serviceWorker?.addEventListener("message", e => {
+    if (!data || dragId) return;
+    if (e.data?.type === "open") { pending = e.data.task; refresh(true); }
+    if (e.data?.type === "refresh" && !topDialog()) refresh(true);
+  });
 
   // ---------- login ----------
   function showLogin(admin = false, name = "") {
@@ -342,6 +419,7 @@
               onclick: () => markSeen(data.tasks.map(t => t.id)) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask),
           meter()),
+        pushBanner(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
         h("div", { class: entered ? "board" : "board enter", onscroll: activeTab }))));
     renderBoard();
@@ -699,6 +777,19 @@
     if (files.length) addFiles(files);
   }
 
+  function pushSection() {
+    const box = h("section", { class: "push-set" });
+    const run = fn => async e => { e.currentTarget.disabled = true; await fn(); draw(); };
+    const draw = () => {
+      const on = pushIsOn();
+      box.replaceChildren(h("div", {}, h("b", {}, L.pushTitle), h("span", { class: "muted" }, on ? L.pushOn : L.pushOff)),
+        h("div", { class: "actions" },
+          on && h("button", { type: "button", class: "btn", onclick: run(async () => { const r = await rpc("todo_push_test"); toast(r.error ? message(r) : L.pushSent); }) }, L.pushTest),
+          h("button", { type: "button", class: on ? "btn" : "btn primary", onclick: run(on ? pushOff : pushOn) }, on ? L.turnOff : L.turnOn)));
+    };
+    draw();
+    return box;
+  }
   function accountDialog() {
     const { admin } = data.me;
     const field = (id, auto) => h("input", admin
@@ -719,7 +810,8 @@
       h("input", { type: "text", autocomplete: "username", value: data.me.name, hidden: true }),
       h("label", { for: "a-old" }, admin ? L.oldPassword : L.oldPin), old,
       h("label", { for: "a-new" }, admin ? L.newPassword : L.newPin), next, error,
-      h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)));
+      h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)),
+      pushOffered() && pushSection());
     old.focus();
   }
 

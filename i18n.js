@@ -1,4 +1,4 @@
-// সাইটের সব লেখা এখানে। ডিফল্ট ইংরেজি; ব্যবহারকারী বাটন চেপে বাংলা করতে পারে।
+// সাইটের সব লেখা এখানে (ফোনের নোটিফিকেশনেরও, sw.js এটা পড়ে)। ডিফল্ট ইংরেজি; ব্যবহারকারী বাটন চেপে বাংলা করতে পারে।
 window.STRINGS = {
   en: {
     locale: "en-GB", other: "বাংলা",
@@ -49,6 +49,20 @@ window.STRINGS = {
     newCount: n => `${n} new`, markSeen: "Mark all as seen", arrived: n => n === "1" ? "Something new on the board" : `${n} updates on the board`,
     moved: c => `Moved to ${c}`, undo: "Undo", discard: "You have unsaved changes. Close without saving?",
     showAll: n => `Show all ${n}`, showLess: "Show fewer", openTask: "Open task",
+    push: {
+      new: d => [`New task from ${d.who}`, d.title],
+      comment: d => [`${d.who} commented`, `${d.title}: ${d.text}`],
+      image: d => [`${d.who} added an image`, d.title],
+      status: (d, S) => [d.status === "done" ? "Your task is completed" : `Your task moved to ${S.cols[d.status]}`, d.title],
+      test: () => ["Notifications are on", "You'll hear about updates here, even when the app is closed."],
+    },
+    pushTitle: "Notifications on this device", pushOn: "On", pushOff: "Off", turnOn: "Turn on", turnOff: "Turn off", pushTest: "Send a test", pushSent: "Test sent. It should arrive in a few seconds.",
+    pushAskAdmin: "Get a notification when a client sends a task or comments.", pushAsk: "Get a notification when your task moves or gets a reply.", notNow: "Not now",
+    pushEnabled: "Notifications are on", pushDisabled: "Notifications are off",
+    pushDenied: "Notifications are blocked for this site. Allow them in your browser or phone settings.",
+    pushNotReady: "The “notify” function isn't on Supabase yet. Follow the README, then try again.",
+    pushFailed: "This browser couldn't turn on notifications. Try Chrome, or install the app first.",
+    pushIos: "On iPhone, notifications work once Todo is on your Home Screen:",
     comments: "Comments", noComments: "No comments yet. Ask a question or share an update here.", commentPh: "Write a comment…", send: "Send", addImage: "Add image", imageAdded: "Image added", deleteComment: "Delete comment",
     account: "Change PIN", accountAdmin: "Change password", oldPin: "Current PIN", oldPassword: "Current password", newPassword: "New password (10 characters or more)", pinChanged: "Changed. Other devices are signed out.",
     images: "Images", dropHere: "Drop or paste images here", choose: "Choose images", dropPage: "Drop to add images",
@@ -109,6 +123,20 @@ window.STRINGS = {
     newCount: n => `${n}টি নতুন`, markSeen: "সব দেখা হয়েছে", arrived: n => `বোর্ডে ${n}টি নতুন আপডেট`,
     moved: c => `${c} এ সরানো হয়েছে`, undo: "ফেরান", discard: "লেখা সেভ হয়নি। সেভ না করেই বন্ধ করবেন?",
     showAll: n => `সব ${n}টি দেখুন`, showLess: "কম দেখুন", openTask: "কাজ খুলুন",
+    push: {
+      new: d => [`${d.who} নতুন কাজ দিয়েছেন`, d.title],
+      comment: d => [`${d.who} কমেন্ট করেছেন`, `${d.title}: ${d.text}`],
+      image: d => [`${d.who} ছবি যোগ করেছেন`, d.title],
+      status: (d, S) => [d.status === "done" ? "আপনার কাজ শেষ হয়েছে" : `আপনার কাজ এখন ${S.cols[d.status]} এ`, d.title],
+      test: () => ["নোটিফিকেশন চালু হয়েছে", "অ্যাপ বন্ধ থাকলেও আপডেট এখানে পাবেন।"],
+    },
+    pushTitle: "এই ডিভাইসে নোটিফিকেশন", pushOn: "চালু", pushOff: "বন্ধ", turnOn: "চালু করুন", turnOff: "বন্ধ করুন", pushTest: "টেস্ট পাঠান", pushSent: "টেস্ট পাঠানো হয়েছে। কয়েক সেকেন্ডে আসবে।",
+    pushAskAdmin: "ক্লায়েন্ট কাজ বা কমেন্ট দিলে সাথে সাথে নোটিফিকেশন পান।", pushAsk: "কাজ এগোলে বা উত্তর এলে নোটিফিকেশন পান।", notNow: "এখন না",
+    pushEnabled: "নোটিফিকেশন চালু হয়েছে", pushDisabled: "নোটিফিকেশন বন্ধ হয়েছে",
+    pushDenied: "এই সাইটের নোটিফিকেশন ব্লক করা আছে। ব্রাউজার বা ফোনের সেটিংস থেকে চালু করুন।",
+    pushNotReady: "Supabase এ “notify” ফাংশন এখনো বসানো হয়নি। README দেখে বসিয়ে আবার চেষ্টা করুন।",
+    pushFailed: "এই ব্রাউজারে নোটিফিকেশন চালু করা গেল না। Chrome দিয়ে বা অ্যাপ ইনস্টল করে চেষ্টা করুন।",
+    pushIos: "iPhone এ হোম স্ক্রিনে Todo যোগ করলে নোটিফিকেশন কাজ করে:",
     comments: "কমেন্ট", noComments: "এখনো কমেন্ট নেই। প্রশ্ন বা আপডেট এখানে লিখুন।", commentPh: "কমেন্ট লিখুন…", send: "পাঠান", addImage: "ছবি যোগ করুন", imageAdded: "ছবি যোগ হয়েছে", deleteComment: "কমেন্ট মুছুন",
     account: "PIN বদলান", accountAdmin: "পাসওয়ার্ড বদলান", oldPin: "এখনকার PIN", oldPassword: "এখনকার পাসওয়ার্ড", newPassword: "নতুন পাসওয়ার্ড (কমপক্ষে ১০ অক্ষর)", pinChanged: "বদলানো হয়েছে। অন্য ডিভাইস থেকে লগআউট হয়ে গেছে।",
     images: "ছবি", dropHere: "ছবি টেনে এনে ছাড়ুন বা পেস্ট করুন", choose: "ছবি বাছুন", dropPage: "ছবি যোগ করতে ছেড়ে দিন",

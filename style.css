@@ -285,6 +285,16 @@ button.who:hover { background: var(--well); }
 .shell:not(.admin) button.who:hover { background: var(--forest-2); }
 .tabs { display: none; }
 
+.ask { display: flex; align-items: center; gap: 12px; margin: 16px 32px 0; padding: 10px 10px 10px 18px; border-radius: 16px; background: #dcecd9; }
+.ask > .icon { width: 22px; height: 22px; color: var(--green); }
+.ask p { flex: 1; min-width: 0; font-weight: 500; }
+.ask div { display: flex; gap: 2px; }
+.ios-why { margin: 2px 0 12px; }
+.push-set { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.push-set > div:first-child { display: grid; }
+.push-set b { font-weight: 600; font-size: 15px; }
+.push-set .actions { margin: 0; }
+
 /* task detail */
 .detail h2 { font-size: 24px; padding-top: 5px; min-width: 0; }
 .head-tools { display: flex; flex: none; }
@@ -355,6 +365,9 @@ button.who:hover { background: var(--well); }
   .option { padding: 12px; gap: 10px; }
 }
 @media (max-width: 600px) {
+  .ask { margin: 2px 16px 10px; padding: 12px 8px 12px 14px; gap: 10px; }
+  .ask p { font-size: 15px; line-height: 1.4; }
+  .ask .btn { padding: 8px 14px; }
   .meter { display: none; }
   .bar { padding-bottom: 12px; }
   .heading { flex-wrap: wrap; gap: 2px 10px; }

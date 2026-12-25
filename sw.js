@@ -2,6 +2,7 @@
 // Supabase এর ডাটা কখনো এখানে জমা হয় না।
 const PREFIX = "todo-so-", CACHE = PREFIX + "v1";
 const SHELL = ["./", "style.css", "config.js", "i18n.js", "demo.js", "app.js", "manifest.webmanifest", "icons/logo-192.png"];
+self.window = self; importScripts("i18n.js");
 const FONTS = ["https://fonts.googleapis.com", "https://fonts.gstatic.com"];
 
 self.addEventListener("install", e => {
@@ -30,5 +31,29 @@ self.addEventListener("fetch", e => {
     const slow = new Promise(r => setTimeout(r, 4000));
     const res = await Promise.race([network.catch(() => null), slow]);
     return res || (await saved) || network;
+  })());
+});
+
+// ---------- নোটিফিকেশন ----------
+self.addEventListener("push", e => e.waitUntil((async () => {
+  let d = {};
+  try { d = e.data.json(); } catch { /* খালি বা ভাঙা বার্তা */ }
+  const S = self.STRINGS[d.lang] || self.STRINGS.en;
+  const [title, body] = S.push[d.kind] ? S.push[d.kind](d, S) : ["Todo", ""];
+  const tag = d.task || d.kind || "todo";      // একই কাজের নতুন খবর আগেরটার জায়গায় বসে
+  await self.registration.showNotification(title, {
+    body, tag, renotify: true, icon: "icons/logo-192.png", badge: "icons/logo-badge.png", data: { task: d.task || null },
+  });
+  for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "refresh" });
+})()));
+
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const { task } = e.notification.data || {};
+  e.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (!open) return self.clients.openWindow("./" + (task ? "#task=" + task : ""));
+    await open.focus();
+    if (task) open.postMessage({ type: "open", task });
   })());
 });

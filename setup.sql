@@ -52,6 +52,24 @@ create table if not exists public.todo_comments (
   created_at timestamptz not null default clock_timestamp()
 );
 create index if not exists todo_comments_task on public.todo_comments(task_id, created_at);
+-- নোটিফিকেশন। session মুছলে (লগআউট, PIN বদল) সেই ফোনে নোটিফিকেশনও বন্ধ হয়
+create table if not exists public.todo_push_config (
+  one boolean primary key default true check (one),
+  url text not null, apikey text not null, subject text not null,
+  public_key text not null, private_key text not null
+);
+create table if not exists public.todo_push_subs (
+  id uuid primary key default gen_random_uuid(),
+  token_hash text not null references public.todo_sessions(token_hash) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null, auth text not null, lang text not null default 'en',
+  created_at timestamptz not null default clock_timestamp()
+);
+create table if not exists public.todo_push_log (request_id bigint primary key, created_at timestamptz not null default now());
+do $$ begin
+  create extension if not exists pg_net with schema extensions;
+exception when others then raise notice 'pg_net চালু হয়নি, নোটিফিকেশন ছাড়া বাকি সব চলবে: %', sqlerrm;
+end $$;
 
 -- টেবিলে সরাসরি কারও ঢোকার অনুমতি নেই; সব কাজ নিচের ফাংশন দিয়ে হয়
 alter table public.todo_users enable row level security;
@@ -59,6 +77,10 @@ alter table public.todo_sessions enable row level security;
 alter table public.todo_tasks enable row level security;
 alter table public.todo_images enable row level security;
 alter table public.todo_comments enable row level security;
+alter table public.todo_push_config enable row level security;
+alter table public.todo_push_subs enable row level security;
+alter table public.todo_push_log enable row level security;
+revoke all on public.todo_push_config, public.todo_push_subs, public.todo_push_log from public, anon, authenticated;
 revoke all on public.todo_users, public.todo_sessions, public.todo_tasks, public.todo_images, public.todo_comments from public, anon, authenticated;
 
 -- ---------- ভেতরের helper ----------
@@ -77,6 +99,40 @@ language sql stable security definer set search_path = '' as $$
   select u.* from public.todo_sessions s join public.todo_users u on u.id = s.user_id
   where s.token_hash = public.todo_hash(p_token) and s.expires_at > now()
 $$;
+
+-- p_to null হলে অ্যাডমিনকে পাঠায়। নোটিফিকেশনে যেকোনো সমস্যা হলেও আসল কাজ (সেভ, কমেন্ট) আটকায় না
+create or replace function public.todo_push(p_to uuid, p_from uuid, p_data jsonb, p_only text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  c public.todo_push_config;
+  s jsonb;
+begin
+  select * into c from public.todo_push_config;
+  if c.url is null then return; end if;
+  begin
+    -- আগের পাঠানোয় যে ফোনগুলো আর নেই বলে জানা গেছে সেগুলো বাদ
+    delete from public.todo_push_subs where id::text in (
+      select jsonb_array_elements_text(case when r.status_code = 200 then r.content::jsonb -> 'gone' else '[]'::jsonb end)
+      from public.todo_push_log l join net._http_response r on r.id = l.request_id);
+    delete from public.todo_push_log l where l.created_at < now() - interval '1 day'
+      or exists (select 1 from net._http_response r where r.id = l.request_id);
+  exception when others then raise warning 'todo_push cleanup: %', sqlerrm;
+  end;
+  select jsonb_agg(jsonb_build_object('id', p.id, 'endpoint', p.endpoint, 'p256dh', p.p256dh, 'auth', p.auth, 'lang', p.lang))
+    into s
+    from public.todo_push_subs p join public.todo_sessions e on e.token_hash = p.token_hash
+      join public.todo_users u on u.id = e.user_id
+    where e.expires_at > now() and case when p_only is not null then p.token_hash = p_only
+      else u.id is distinct from p_from and (u.id = p_to or (p_to is null and u.is_admin)) end;
+  if s is null then return; end if;
+  insert into public.todo_push_log(request_id) values (net.http_post(
+    url := c.url,
+    body := jsonb_build_object('subs', s, 'data', p_data,
+      'vapid', jsonb_build_object('public', c.public_key, 'private', c.private_key, 'subject', c.subject)),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', c.apikey),
+    timeout_milliseconds := 15000)) on conflict do nothing;
+exception when others then raise warning 'todo_push: %', sqlerrm;
+end $$;
 
 -- ---------- ওয়েবসাইট যেগুলো ব্যবহার করে ----------
 -- ভুল হলে raise না করে {error} ফেরত দেয়, নইলে ভুল PIN গোনার হিসাবটাও rollback হয়ে যেত
@@ -142,6 +198,7 @@ begin
   return json_build_object(
     'images', true,
     'comments', true,
+    'push', json_build_object('key', (select public_key from public.todo_push_config)),
     'me', json_build_object('id', me.id, 'name', me.name, 'admin', me.is_admin),
     'clients', case when me.is_admin then (
       select coalesce(json_agg(json_build_object('id', id, 'name', name,
@@ -187,6 +244,8 @@ begin
       values (own, btrim(p_title), btrim(coalesce(p_details,'')), p_due, st,
         (select coalesce(max(position), 0) + 1 from public.todo_tasks where status = st))
       returning id into p_id;
+    perform public.todo_push(case when me.is_admin then own end, me.id,
+      jsonb_build_object('kind', 'new', 'who', me.name, 'title', btrim(p_title), 'task', p_id));
   else
     select * into t from public.todo_tasks where id = p_id;
     if t.id is null or not (me.is_admin or (t.owner_id = me.id and t.status in ('list','high'))) then
@@ -207,6 +266,7 @@ create or replace function public.todo_move(p_token text, p_id uuid, p_status te
 returns json language plpgsql security definer set search_path = '' as $$
 declare
   me public.todo_users := public.todo_me(p_token);
+  t public.todo_tasks;
   pos double precision;
 begin
   if me.id is null then return json_build_object('error','auth'); end if;
@@ -214,6 +274,8 @@ begin
     return json_build_object('error','not_allowed');
   end if;
   perform pg_advisory_xact_lock(748201);
+  select * into t from public.todo_tasks where id = p_id;
+  if t.id is null then return json_build_object('error','not_allowed'); end if;
   select position - 0.5 into pos from public.todo_tasks
     where id = p_before and status = p_status and id <> p_id;
   if pos is null then
@@ -222,10 +284,14 @@ begin
   update public.todo_tasks set position = pos, status = p_status,
     done_at = case when p_status = 'done' then coalesce(done_at, now()) end
     where id = p_id;
-  update public.todo_tasks t set position = r.n
+  update public.todo_tasks x set position = r.n
     from (select id, row_number() over (order by position, created_at) n
           from public.todo_tasks where status = p_status) r
-    where t.id = r.id;
+    where x.id = r.id;
+  if t.status <> p_status then
+    perform public.todo_push(t.owner_id, me.id,
+      jsonb_build_object('kind', 'status', 'title', t.title, 'status', p_status, 'task', p_id));
+  end if;
   return json_build_object('ok', true);
 end $$;
 
@@ -277,6 +343,11 @@ begin
     return json_build_object('error','images_full');
   end if;
   insert into public.todo_images(task_id, data, thumb) values (p_task, d, th) returning id into p_task;
+  -- নতুন কাজের সাথের ছবিতে আলাদা নোটিফিকেশন না, শুধু পরে যোগ করলে
+  if t.created_at < now() - interval '2 minutes' then
+    perform public.todo_push(case when me.is_admin then t.owner_id end, me.id,
+      jsonb_build_object('kind', 'image', 'who', me.name, 'title', t.title, 'task', t.id));
+  end if;
   return json_build_object('ok', true, 'id', p_task);
 end $$;
 
@@ -332,17 +403,22 @@ end $$;
 
 create or replace function public.todo_comment_add(p_token text, p_task uuid, p_body text)
 returns json language plpgsql security definer set search_path = '' as $$
-declare me public.todo_users := public.todo_me(p_token);
+declare
+  me public.todo_users := public.todo_me(p_token);
+  t public.todo_tasks;
 begin
   if me.id is null then return json_build_object('error','auth'); end if;
   if length(btrim(coalesce(p_body,''))) not between 1 and 2000 then return json_build_object('error','bad_comment'); end if;
-  if not exists (select 1 from public.todo_tasks where id = p_task and (me.is_admin or owner_id = me.id)) then
+  select * into t from public.todo_tasks where id = p_task and (me.is_admin or owner_id = me.id);
+  if t.id is null then
     return json_build_object('error','not_allowed');
   end if;
   if (select count(*) from public.todo_comments where task_id = p_task) >= 300 then
     return json_build_object('error','too_many_comments');
   end if;
   insert into public.todo_comments(task_id, author_id, body) values (p_task, me.id, btrim(p_body));
+  perform public.todo_push(case when me.is_admin then t.owner_id end, me.id,
+    jsonb_build_object('kind', 'comment', 'who', me.name, 'title', t.title, 'text', left(btrim(p_body), 160), 'task', t.id));
   return json_build_object('ok', true);
 end $$;
 
@@ -353,6 +429,61 @@ begin
   if me.id is null then return json_build_object('error','auth'); end if;
   delete from public.todo_comments where id = p_id and author_id = me.id;
   if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
+end $$;
+
+-- ---------- নোটিফিকেশন ----------
+-- অ্যাডমিন প্রথমবার চালু করলে তার ব্রাউজার key বানিয়ে দেয়; একবার বসলে key আর বদলায় না
+create or replace function public.todo_push_setup(p_token text, p_url text, p_apikey text, p_subject text, p_public text, p_private text)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if not me.is_admin then return json_build_object('error','not_allowed'); end if;
+  if coalesce(p_url,'') !~ '^(https://[a-z0-9-]+\.supabase\.co|http://localhost:[0-9]+)/functions/v1/notify$'
+     or length(coalesce(p_public,'')) <> 87 or length(coalesce(p_private,'')) <> 43
+     or coalesce(p_apikey,'') = '' or coalesce(p_subject,'') !~ '^https?://' then
+    return json_build_object('error','other');
+  end if;
+  insert into public.todo_push_config(url, apikey, subject, public_key, private_key)
+    values (p_url, p_apikey, p_subject, p_public, p_private)
+    on conflict (one) do update set url = excluded.url, apikey = excluded.apikey, subject = excluded.subject;
+  return json_build_object('key', (select public_key from public.todo_push_config));
+end $$;
+
+create or replace function public.todo_push_on(p_token text, p_endpoint text, p_p256dh text, p_auth text, p_lang text)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if coalesce(p_endpoint,'') !~ '^https://' or length(p_endpoint) > 1000
+     or length(coalesce(p_p256dh,'')) <> 87 or length(coalesce(p_auth,'')) <> 22 then
+    return json_build_object('error','other');
+  end if;
+  insert into public.todo_push_subs(token_hash, endpoint, p256dh, auth, lang)
+    values (public.todo_hash(p_token), p_endpoint, p_p256dh, p_auth, case when p_lang = 'bn' then 'bn' else 'en' end)
+    on conflict (endpoint) do update set token_hash = excluded.token_hash, p256dh = excluded.p256dh,
+      auth = excluded.auth, lang = excluded.lang, created_at = clock_timestamp();
+  -- একজনের সর্বোচ্চ ১০টা ডিভাইস
+  delete from public.todo_push_subs where id in (
+    select p.id from public.todo_push_subs p join public.todo_sessions e on e.token_hash = p.token_hash
+    where e.user_id = me.id order by p.created_at desc offset 10);
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.todo_push_off(p_token text)
+returns json language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.todo_push_subs where token_hash = public.todo_hash(p_token);
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.todo_push_test(p_token text)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  perform public.todo_push(null, null, '{"kind":"test"}'::jsonb, public.todo_hash(p_token));
   return json_build_object('ok', true);
 end $$;
 
@@ -395,7 +526,8 @@ begin
   return json_build_object('ok', true);
 end $$;
 
-revoke execute on function public.todo_key(text), public.todo_hash(text), public.todo_me(text)
+revoke execute on function public.todo_key(text), public.todo_hash(text), public.todo_me(text),
+  public.todo_push(uuid,uuid,jsonb,text)
   from public, anon, authenticated;
 grant usage on schema public to anon;
 grant execute on function
@@ -404,6 +536,8 @@ grant execute on function
   public.todo_image_add(text,uuid,text,text), public.todo_image_delete(text,uuid),
   public.todo_comment_list(text,uuid), public.todo_comment_add(text,uuid,text),
   public.todo_comment_delete(text,uuid), public.todo_set_pin(text,text,text),
+  public.todo_push_setup(text,text,text,text,text,text), public.todo_push_on(text,text,text,text,text),
+  public.todo_push_off(text), public.todo_push_test(text),
   public.todo_image(text,uuid), public.todo_thumbs(text,uuid[]),
   public.todo_delete(text,uuid), public.todo_client(text,uuid,text,boolean)
   to anon;
