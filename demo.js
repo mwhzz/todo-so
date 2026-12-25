@@ -29,7 +29,7 @@ window.demoRpc = (() => {
 
   return async (fn, a) => {
     const db = JSON.parse(localStorage.getItem(KEY)) || seed();
-    db.images ||= [];
+    db.images ||= []; db.comments ||= [];
     const me = db.users.find(u => u.id === db.sessions[a.p_token]);
     const task = db.tasks.find(t => t.id === a.p_id);
     const early = t => t.status === "list" || t.status === "high";
@@ -51,11 +51,13 @@ window.demoRpc = (() => {
       todo_logout() { delete db.sessions[a.p_token]; return { ok: true }; },
       todo_board() {
         return {
-          images: true,
+          images: true, comments: true,
           me: { id: me.id, name: me.name, admin: !!me.admin },
           clients: me.admin ? db.users.filter(u => !u.admin).map(u => ({ id: u.id, name: u.name, locked: false })) : [],
           tasks: db.tasks.filter(t => me.admin || t.owner_id === me.id)
-            .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id).map(i => i.id) })),
+            .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id).map(i => i.id),
+              comments: db.comments.filter(c => c.task_id === t.id).length,
+              last_by: db.comments.filter(c => c.task_id === t.id).at(-1)?.author_id || null })),
         };
       },
       todo_save() {
@@ -87,8 +89,8 @@ window.demoRpc = (() => {
       },
       todo_image_add() {
         const t = db.tasks.find(x => x.id === a.p_task);
-        if (!t || !(me.admin || (t.owner_id === me.id && early(t)))) return err("not_allowed");
-        if (db.images.filter(i => i.task_id === t.id).length >= 6) return err("too_many_images");
+        if (!t || !(me.admin || t.owner_id === me.id)) return err("not_allowed");
+        if (db.images.filter(i => i.task_id === t.id).length >= 10) return err("too_many_images");
         const id = uid();
         db.images.push({ id, task_id: t.id, data: a.p_data, thumb: a.p_thumb });
         return { ok: true, id };
@@ -96,6 +98,22 @@ window.demoRpc = (() => {
       todo_image_delete() { db.images = db.images.filter(i => i.id !== a.p_id); return { ok: true }; },
       todo_image() { const i = db.images.find(x => x.id === a.p_id); return i ? { data: i.data } : err("not_allowed"); },
       todo_thumbs() { return { thumbs: Object.fromEntries(db.images.filter(i => a.p_ids.includes(i.id)).map(i => [i.id, i.thumb])) }; },
+      todo_comment_list() {
+        return { comments: db.comments.filter(c => c.task_id === a.p_task)
+          .map(c => ({ ...c, name: db.users.find(u => u.id === c.author_id)?.name || "" })) };
+      },
+      todo_comment_add() {
+        if (!a.p_body.trim()) return err("bad_comment");
+        db.comments.push({ id: uid(), task_id: a.p_task, author_id: me.id, body: a.p_body.trim(), created_at: new Date().toISOString() });
+        return { ok: true };
+      },
+      todo_comment_delete() { db.comments = db.comments.filter(c => c.id !== a.p_id || c.author_id !== me.id); return { ok: true }; },
+      todo_set_pin() {
+        if (me.admin ? a.p_new.length < 10 : !/^\d{3,4}$/.test(a.p_new)) return err(me.admin ? "bad_password" : "bad_pin");
+        if (me.secret !== a.p_old) return err("wrong_pin");
+        me.secret = a.p_new;
+        return { ok: true };
+      },
       todo_client() {
         if (!me.admin) return err("not_allowed");
         if (a.p_delete) {
@@ -111,6 +129,7 @@ window.demoRpc = (() => {
     if (!me && fn !== "todo_login" && fn !== "todo_logout") return err("auth");
     const res = fns[fn]();
     db.images = db.images.filter(i => db.tasks.some(t => t.id === i.task_id));
+    db.comments = db.comments.filter(c => db.tasks.some(t => t.id === c.task_id));
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { return err("images_full"); }   // ব্রাউজারে জায়গা মাত্র ৫ MB
     return res;
   };

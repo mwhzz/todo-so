@@ -17,7 +17,7 @@
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
   };
 
-  let data = null, snapshot = "", filter = null, query = "", version = 0, dragId = null, entered = false;
+  let data = null, snapshot = "", filter = null, query = "", allDone = false, version = 0, dragId = null, entered = false;
 
   // ---------- helpers ----------
   // সব লেখা text node হিসেবে বসে, তাই ক্লায়েন্টের লেখা থেকে HTML/script চলতে পারে না
@@ -38,6 +38,7 @@
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
     logoLine: "M7.4 8.6h8.2", logoTick: "M10.6 18.4l5.4 5.4L24.6 8.6",
     grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", user: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5",
+    chat: "M5 5h14a1 1 0 011 1v9a1 1 0 01-1 1h-7l-5 4v-4H5a1 1 0 01-1-1V6a1 1 0 011-1z",
     image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7",
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
     close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
@@ -61,13 +62,15 @@
   }
   const colorOf = id => "h" + [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
   const avatar = (id, name) => h("span", { class: "avatar " + colorOf(id), "aria-hidden": "true" }, [...name.trim()][0] || "?");
-  function toast(msg) {
+  function toast(msg, action) {
     // popover হিসেবে দেখাই, নইলে খোলা ফর্মের নিচে ঢাকা পড়ে
     const top = "showPopover" in $toast;
-    if (top) { $toast.popover = "manual"; if ($toast.matches(":popover-open")) $toast.hidePopover(); $toast.showPopover(); }
-    $toast.textContent = msg; $toast.className = "show";
-    clearTimeout(toast.t);
-    toast.t = setTimeout(() => { $toast.className = ""; if (top) $toast.hidePopover(); }, 4000);
+    const hide = () => { $toast.className = ""; toast.action = false; if (top && $toast.matches(":popover-open")) $toast.hidePopover(); };
+    clearTimeout(toast.t); hide();
+    if (top) { $toast.popover = "manual"; $toast.showPopover(); }
+    $toast.replaceChildren(h("span", {}, msg), action ? h("button", { type: "button", onclick: () => { hide(); action.run(); } }, action.label) : "");
+    $toast.className = "show"; toast.action = !!action;
+    toast.t = setTimeout(hide, action ? 7000 : 4000);
   }
   function message(res) {
     return res.error === "locked"
@@ -103,9 +106,13 @@
     }
     const s = JSON.stringify(res);
     if (s === snapshot) return;
+    const before = data && seen ? newTasks().length : null;
     snapshot = s; data = res;
+    syncSeen();
     if (filter && filter !== res.me.id && !res.clients.some(c => c.id === filter)) filter = null;
     render();
+    const now = newTasks().length;
+    if (before !== null && now > before && !toast.action) toast(L.arrived(num(now)));
   }
   async function act(fn, args, ok) {
     version++;
@@ -118,7 +125,8 @@
   function signedOut() {
     version++; localStorage.removeItem(TOKEN);
     thumbs.clear(); full.clear(); wanted.clear(); loading.clear(); markDrop(null);
-    data = null; entered = false; snapshot = ""; filter = null; query = "";
+    data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; query = ""; allDone = false;
+    document.title = APP_NAME; navigator.clearAppBadge?.().catch(() => {});
     document.querySelectorAll("dialog").forEach(d => d.remove());
     showLogin();
   }
@@ -136,7 +144,7 @@
   }
 
   // ---------- images ----------
-  const JPEG = "data:image/jpeg;base64,", MAX_IMAGES = 6;
+  const JPEG = "data:image/jpeg;base64,", MAX_IMAGES = 10;
   const thumbs = new Map(), full = new Map(), wanted = new Set(), loading = new Set();
 
   // বড় ছবি ব্রাউজারেই ছোট করি, যাতে দ্রুত যায় আর ডাটাবেস না ভরে
@@ -189,10 +197,11 @@
   const editable = t => data.me.admin || t.status === "list" || t.status === "high";
   const cardUnder = e => {
     const t = data?.tasks.find(x => x.id === e.target.closest?.(".card")?.dataset.id);
-    return t && editable(t) ? t : null;
+    return t && (editable(t) || data.comments) ? t : null;
   };
+  const topDialog = () => [...document.querySelectorAll("dialog")].at(-1);
   function markDrop(e) {
-    const dialog = document.querySelector("dialog"), can = !!e && data?.images && (!dialog || !!dialog.addFiles);
+    const dialog = topDialog(), can = !!e && data?.images && (!dialog || !!dialog.addFiles);
     document.querySelectorAll(".file-over").forEach(el => el.classList.remove("file-over"));
     document.body.classList.toggle("file-drag", !!can && !dialog);
     if (!can) return;
@@ -200,10 +209,12 @@
     else if (cardUnder(e)) e.target.closest(".card").classList.add("file-over");
   }
   function takeFiles(list, e) {
-    const files = [...list].filter(f => f.type.startsWith("image/")), dialog = document.querySelector("dialog");
+    const files = [...list].filter(f => f.type.startsWith("image/")), dialog = topDialog();
     if (!data?.images || (dialog && !dialog.addFiles)) return;
     if (!files.length) return toast(L.errors.bad_image);
-    if (dialog) dialog.addFiles(files); else taskDialog(e ? cardUnder(e) : null, false, files);
+    if (dialog) return dialog.addFiles(files);
+    const t = e ? cardUnder(e) : null;
+    if (t && !editable(t)) detailDialog(t.id, files); else taskDialog(t, false, files);
   }
   // লগইন পেজেও আটকাই, নইলে ছবি ছাড়লে ব্রাউজার সাইট ছেড়ে ছবিটা খুলে ফেলে
   document.addEventListener("dragover", e => {
@@ -319,21 +330,39 @@
           !me.admin && logo(),
           h("div", { class: "search" }, icon("search"), search),
           installButton(true), langButton(render),
-          h("span", { class: "who", title: me.name }, avatar(me.id, me.name), h("span", {}, me.name)),
+          h(data.comments ? "button" : "span", { class: "who", title: data.comments ? `${me.name}: ${me.admin ? L.accountAdmin : L.account}` : me.name,
+            onclick: data.comments ? accountDialog : null }, avatar(me.id, me.name), h("span", {}, me.name)),
           h("button", { class: "icon-btn", title: L.signOut, "aria-label": L.signOut,
             onclick: async () => { await rpc("todo_logout"); signedOut(); } }, icon("out"))),
         h("div", { class: "bar" },
           h("div", { class: "heading" },
             h("h1", {}, me.admin ? (filter ? ownerName(filter) : L.all) : L.myTasks),
-            h("span", { class: "muted" }, L.left(num(openCount(filter))))),
+            h("span", { class: "muted" }, L.left(num(openCount(filter)))),
+            h("button", { class: "new-pill", hidden: true, title: L.markSeen, "aria-label": L.markSeen,
+              onclick: () => markSeen(data.tasks.map(t => t.id)) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask),
           meter()),
-        h("div", { class: entered ? "board" : "board enter" }))));
-    entered = true;
+        h("nav", { class: "tabs", "aria-label": L.stagesNav }),
+        h("div", { class: entered ? "board" : "board enter", onscroll: activeTab }))));
     renderBoard();
-    document.querySelector(".board").scrollLeft = scroll;
+    if (entered || !phone.matches) document.querySelector(".board").scrollLeft = scroll;
+    else goTo(Math.max(0, COLUMNS.findIndex(k => visible(k).length)));   // ফোনে প্রথম যে কলামে কাজ আছে
+    entered = true; activeTab();
     window.scrollTo(0, pageY);
     if (searching) { search.focus(); search.setSelectionRange(caret, caret); }
+  }
+
+  // ---------- ফোনের ট্যাব ----------
+  const phone = matchMedia("(max-width: 600px)");
+  const colStep = () => { const c = document.querySelectorAll(".col"); return c[1].offsetLeft - c[0].offsetLeft; };
+  function goTo(i, smooth) {
+    document.querySelector(".board").scrollTo({ left: i * colStep(), behavior: smooth ? "smooth" : "instant" });
+  }
+  function activeTab() {
+    const board = document.querySelector(".board");
+    if (!board?.children.length) return;
+    const at = Math.round(board.scrollLeft / colStep());
+    document.querySelectorAll(".tabs button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === at)));
   }
 
   // কোন ধাপে কয়টা কাজ, এক নজরে (সংখ্যাগুলো কলামেও লেখা থাকে)
@@ -348,7 +377,7 @@
     const row = (id, name, extra) => h("div", { class: "side-row" + (filter === id ? " on" : "") },
       h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; render(); } },
         !id ? icon("grid") : id === data.me.id ? icon("user") : avatar(id, name), h("span", {}, name),
-        h("b", {}, num(openCount(id)))), extra);
+        h("i", { class: "new-dot", "data-new-of": id || "" }), h("b", {}, num(openCount(id)))), extra);
     return h("aside", { class: "side" }, logo(),
       h("nav", { "aria-label": L.clients },
         row(null, L.all), row(data.me.id, L.mine),
@@ -359,24 +388,90 @@
         !data.clients.length && h("p", { class: "muted" }, L.noClients)));
   }
 
+  const DONE_SHOWN = 10;
   function renderBoard() {
+    document.querySelector(".tabs").replaceChildren(...COLUMNS.map((k, i) =>
+      h("button", { class: k, "data-key": k, onclick: () => goTo(i, true) }, h("b", {}, num(visible(k).length)), h("span", {}, L.tabs[k]))));
     document.querySelector(".board").replaceChildren(...COLUMNS.map(key => {
       const label = L.cols[key];
-      const tasks = visible(key);
+      const all = visible(key), long = key === "done" && !query && all.length > DONE_SHOWN;
+      const tasks = long && !allDone ? all.slice(0, DONE_SHOWN) : all;
       const list = h("div", { class: "cards" }, tasks.map((t, i) => card(t, tasks[i - 1], i)),
         !tasks.length && h("p", { class: "empty" }, query ? L.notFound : L.empty[key]));
       const col = h("section", { class: "col " + key, "aria-label": label },
-        h("h2", {}, h("i", { class: "dot" }), label, h("span", { class: "count" }, num(tasks.length))), list,
+        h("h2", {}, h("i", { class: "dot" }), label, h("span", { class: "count" }, num(all.length))), list,
+        long && h("button", { class: "add", onclick: () => { allDone = !allDone; render(); } }, allDone ? L.showLess : L.showAll(num(all.length))),
         (key === "list" || key === "high") &&
           h("button", { class: "add", onclick: () => taskDialog(null, key === "high") }, icon("plus"), L.add));
       if (data.me.admin) dropTarget(col, list, key);
       return col;
     }));
+    activeTab(); paintNew();
+  }
+
+  const cardAfter = (list, y) => [...list.querySelectorAll(".card:not(.dragging)")]
+    .find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+
+  // আঙুল দিয়ে চেপে ধরে সরানো: কলামের ভেতরে সাজানো যায়, আবার উপরের ট্যাবে ছাড়লে সেই ধাপে যায়
+  function touchDrag(el, t) {
+    let timer, ghost, x, y, scroller, target = null;
+    const clear = () => document.querySelectorAll(".before, .over").forEach(e => e.classList.remove("before", "over"));
+    const aim = () => {
+      clear(); target = null;
+      const under = document.elementFromPoint(x, y), tab = under?.closest(".tabs button"), col = under?.closest(".col");
+      place(!!tab);
+      if (tab) { tab.classList.add("over"); target = { status: tab.dataset.key, before: null }; }
+      else if (col) {
+        const status = COLUMNS.find(k => col.classList.contains(k));
+        const next = status === "done" ? null : cardAfter(col.querySelector(".cards"), y);
+        col.classList.add("over"); next?.classList.add("before");
+        target = { status, before: next?.dataset.id || null };
+      }
+    };
+    // ট্যাবের ওপর গেলে কার্ডটা ছোট হয়ে আঙুলের নিচে নামে, যাতে ট্যাবের নাম পড়া যায়
+    const place = onTab => ghost.style.transform =
+      `translate(${x - ghost.x0}px, ${y - ghost.y0 + (onTab ? 46 : 0)}px) ${onTab ? "scale(.5)" : "rotate(1.5deg)"}`;
+    const begin = () => {
+      const r = el.getBoundingClientRect();
+      dragId = t.id;
+      ghost = el.cloneNode(true); ghost.classList.add("ghost", t.status); ghost.x0 = x; ghost.y0 = y;
+      Object.assign(ghost.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", transformOrigin: `${x - r.left}px ${y - r.top}px` });
+      document.body.append(ghost); el.classList.add("dragging"); aim();
+      navigator.vibrate?.(15);
+      scroller = setInterval(() => {
+        const board = document.querySelector(".board");
+        const dy = y > innerHeight - 90 ? 9 : y < 60 ? -9 : 0;
+        const dx = phone.matches ? 0 : x > innerWidth - 50 ? 9 : x < 50 ? -9 : 0;
+        if (dy || dx) { window.scrollBy(0, dy); board.scrollLeft += dx; aim(); }
+      }, 16);
+    };
+    const end = () => {
+      clearTimeout(timer); clearInterval(scroller); clear();
+      ghost?.remove(); ghost = null; dragId = null; el.classList.remove("dragging");
+    };
+    el.addEventListener("touchstart", e => {
+      const control = e.target.closest("button, select, a");
+      if (e.touches.length > 1 || (control && !control.classList.contains("open"))) return end();
+      ({ clientX: x, clientY: y } = e.touches[0]);
+      clearTimeout(timer); timer = setTimeout(begin, 380);
+    }, { passive: true });
+    el.addEventListener("touchmove", e => {
+      const { clientX, clientY } = e.touches[0];
+      if (!ghost) { if (Math.hypot(clientX - x, clientY - y) > 8) clearTimeout(timer); return; }
+      e.preventDefault(); x = clientX; y = clientY; aim();
+    }, { passive: false });
+    el.addEventListener("touchend", e => {
+      const drop = ghost && target;
+      if (ghost) e.preventDefault();      // নইলে ছাড়ার পর কার্ডটা খুলে যেত
+      end();
+      if (drop && drop.before !== t.id) move(t.id, drop.status, drop.before);
+    });
+    el.addEventListener("touchcancel", end);
+    el.addEventListener("contextmenu", e => { if (ghost || timer) e.preventDefault(); });
   }
 
   function dropTarget(col, list, status) {
-    const nextCard = y => [...list.querySelectorAll(".card:not(.dragging)")]
-      .find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    const nextCard = y => cardAfter(list, y);
     const clear = () => { col.classList.remove("over"); list.querySelectorAll(".before").forEach(c => c.classList.remove("before")); };
     col.addEventListener("dragover", e => {
       if (!dragId) return;
@@ -393,46 +488,104 @@
     });
   }
 
-  function move(id, status, before = null) {
+  function move(id, status, before = null, undoable = true) {
     // সাথে সাথে স্ক্রিনে সরাই, তারপর সার্ভারে পাঠাই
-    const t = data.tasks.find(x => x.id === id);
+    const t = data?.tasks.find(x => x.id === id);
     if (!t) return;
-    data.tasks.splice(data.tasks.indexOf(t), 1);
+    const from = t.status, at = data.tasks.indexOf(t);
+    const next = data.tasks.slice(at + 1).find(x => x.status === from)?.id || null;
+    data.tasks.splice(at, 1);
     t.status = status;
     t.done_at = status === "done" ? t.done_at || new Date().toISOString() : null;
     const i = data.tasks.findIndex(x => x.id === before);
     data.tasks.splice(i < 0 ? data.tasks.length : i, 0, t);
-    snapshot = ""; render();
+    snapshot = ""; markSeen([id]); render();
+    if (undoable && from !== status)
+      toast(L.moved(L.cols[status]), { label: L.undo, run: () => move(id, from, next, false) });
     return act("todo_move", { p_id: id, p_status: status, p_before: before });
   }
 
+  // ---------- নতুন কী এসেছে ----------
+  // প্রতি কাজের শেষ দেখা অবস্থা [status, কমেন্ট, ছবি] এই ডিভাইসেই থাকে
+  let seen = null;
+  const mine = new Set();                 // আমি নিজে এইমাত্র বদলেছি, তাই "নতুন" না
+  const seenKey = () => `todo-seen-${DEMO ? "demo-" : ""}${data.me.id}`;
+  const stateOf = t => [t.status, t.comments || 0, t.images?.length || 0];
+  function whatsNew(t) {
+    const old = seen?.[t.id], { me } = data;
+    if (!old) return seen && me.admin && t.owner_id !== me.id ? "new" : null;
+    if ((t.comments || 0) > old[1] && t.last_by !== me.id) return "comment";
+    if ((t.images?.length || 0) > old[2]) return "image";
+    return !me.admin && t.status !== old[0] ? "status" : null;
+  }
+  function syncSeen() {
+    if (!seen) {
+      try { seen = JSON.parse(localStorage.getItem(seenKey())); } catch { /* নষ্ট হলে নতুন করে শুরু */ }
+      if (!seen) seen = Object.fromEntries(data.tasks.map(t => [t.id, stateOf(t)]));
+    }
+    const next = {};
+    for (const t of data.tasks) {
+      if (mine.has(t.id) || !whatsNew(t)) next[t.id] = stateOf(t);
+      else if (seen[t.id]) next[t.id] = seen[t.id];
+    }
+    mine.clear(); seen = next; saveSeen();
+  }
+  function saveSeen() { try { localStorage.setItem(seenKey(), JSON.stringify(seen)); } catch { /* জায়গা নেই */ } }
+  function markSeen(ids) {
+    if (!seen) return;
+    data.tasks.filter(t => ids.includes(t.id)).forEach(t => seen[t.id] = stateOf(t));
+    saveSeen(); paintNew();
+  }
+  const newTasks = () => data.tasks.filter(whatsNew);
+  // পুরো পেজ আবার না এঁকে শুধু চিহ্নগুলো বদলাই, নইলে চাপার মাঝখানে বাটন বদলে যেত
+  function paintNew() {
+    const fresh = newTasks(), of = new Map(fresh.map(t => [t.id, whatsNew(t)]));
+    document.querySelectorAll(".card").forEach(c => {
+      const why = of.get(c.dataset.id), b = c.querySelector(".fresh-tag");
+      b.hidden = !why; b.textContent = why ? L.fresh[why] : "";
+    });
+    document.querySelectorAll("[data-new-of]").forEach(el =>
+      el.classList.toggle("has-new", fresh.some(t => !el.dataset.newOf || t.owner_id === el.dataset.newOf)));
+    document.querySelectorAll(".tabs button").forEach(el =>
+      el.classList.toggle("has-new", fresh.some(t => t.status === el.dataset.key && (!filter || t.owner_id === filter))));
+    const pill = document.querySelector(".new-pill");
+    if (pill) { pill.hidden = !fresh.length; pill.querySelector("b").textContent = L.newCount(num(fresh.length)); }
+    document.title = (fresh.length ? `(${fresh.length}) ` : "") + APP_NAME;
+    if (navigator.setAppBadge) (fresh.length ? navigator.setAppBadge(fresh.length) : navigator.clearAppBadge()).catch(() => {});
+  }
+
+  const coarse = matchMedia("(pointer: coarse)").matches;
   function card(t, prev, i) {
     const { admin } = data.me, done = t.status === "done";
     const canEdit = editable(t);
     const today = isoDay();
     const late = t.due && !done && t.due < today;
-    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, style: `--i:${Math.min(i, 8)}`, draggable: admin ? "true" : null },
+    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, style: `--i:${Math.min(i, 8)}`, draggable: admin && !coarse ? "true" : null,
+      onclick: e => { if (!e.target.closest("button, select, a")) detailDialog(t.id); } },
       admin
         ? h("button", { class: "tick", title: done ? L.reopen : L.complete, "aria-label": `${t.title}: ${done ? L.reopen : L.complete}`,
             onclick: () => move(t.id, done ? "doing" : "done") }, icon("check"))
         : h("span", { class: "tick" }, icon("check")),
       h("div", { class: "body" },
-        h("h3", {}, t.title),
-        t.details && h("p", { class: "details" }, linkify(t.details)),
+        h("span", { class: "fresh-tag", hidden: true }),
+        h("h3", {}, h("button", { class: "open", title: L.openTask, onclick: () => detailDialog(t.id) }, t.title)),
+        t.details && h("p", { class: "details clamp" }, linkify(t.details)),
         t.images?.length > 0 && h("div", { class: "shots n" + Math.min(t.images.length, 3) }, t.images.slice(0, 3).map((id, n) =>
           h("button", { class: "shot", title: L.openImage, "aria-label": `${t.title}: ${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) },
             thumbImg(id), n === 2 && t.images.length > 3 && h("span", {}, "+" + num(t.images.length - 3))))),
         h("div", { class: "meta" },
           admin && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), ownerName(t.owner_id)),
           t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
-          dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : ""))),
+          dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
+          t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id) }, icon("chat"), num(t.comments))),
         canEdit && h("div", { class: "tools" },
           admin && h("select", { "aria-label": `${t.title}: ${L.moveTo}`, onchange: e => move(t.id, e.target.value) },
             COLUMNS.map(k => h("option", { value: k, selected: k === t.status }, L.cols[k]))),
           admin && prev && !done && h("button", { class: "icon-btn small", title: L.moveUp, "aria-label": `${t.title}: ${L.moveUp}`,
             onclick: () => move(t.id, t.status, prev.id) }, icon("up")),
           h("button", { class: "icon-btn small", title: L.edit, "aria-label": `${t.title}: ${L.edit}`, onclick: () => taskDialog(t) }, icon("edit")))));
-    if (admin) {
+    if (admin && coarse) touchDrag(el, t);
+    else if (admin) {
       el.addEventListener("dragstart", e => {
         dragId = t.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.title);
         setTimeout(() => el.classList.add("dragging"));
@@ -448,6 +601,128 @@
     document.body.append(d); d.showModal();
     return d;
   }
+  // না সেভ করা লেখা থাকলে বন্ধ করার আগে জিজ্ঞেস করে
+  function guard(d, dirty, busy = () => false) {
+    d.dirty = dirty;
+    d.tryClose = () => { if (!busy() && (!dirty() || confirm(L.discard))) d.close(); };
+    d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); d.tryClose(); } });
+    d.addEventListener("cancel", e => { if (e.target === d) { e.preventDefault(); d.tryClose(); } });   // Android এর back
+  }
+  addEventListener("beforeunload", e => { if ([...document.querySelectorAll("dialog")].some(d => d.dirty?.())) e.preventDefault(); });
+
+  // কাজের পুরোটা: বিবরণ, ছবি আর কমেন্ট
+  function detailDialog(id, files = []) {
+    const task = () => data?.tasks.find(x => x.id === id);
+    let t = task(), changed = false, sending = false, last = "";
+    if (!t) return;
+    markSeen([id]);
+    const pics = h("div", { class: "shots-edit" }), talk = h("div", { class: "talks", "aria-live": "polite" });
+    const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "d-files",
+      onchange: () => { const f = [...picker.files]; picker.value = ""; addFiles(f); } });
+    const text = h("textarea", { id: "d-comment", rows: 2, maxlength: 2000, placeholder: L.commentPh, "aria-label": L.commentPh });
+    const send = h("button", { class: "btn primary" }, L.send);
+    const canAdd = data.images && (editable(t) || data.comments);
+
+    const drawPics = () => {
+      pics.replaceChildren(...(t.images || []).map((pic, n) => h("button", { type: "button", class: "shot", title: L.openImage,
+        "aria-label": `${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) }, thumbImg(pic))),
+        canAdd && (t.images || []).length < MAX_IMAGES ? h("button", { type: "button", class: "drop small", title: L.addImage, "aria-label": L.addImage, onclick: () => picker.click() }, icon("image")) : "");
+    };
+    async function addFiles(list) {
+      for (const f of list) {
+        let s;
+        try { s = await shrink(f); } catch (e) { console.warn("image", e); toast(L.errors.bad_image); continue; }
+        mine.add(id);
+        const res = await act("todo_image_add", { p_task: id, p_data: s.data, p_thumb: s.thumb }, L.imageAdded);
+        if (res.error || !d.open) break;
+        t = task() || t; drawPics();
+      }
+    }
+    const when = iso => new Date(iso).toLocaleString(L.locale, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    async function load() {
+      const res = await rpc("todo_comment_list", { p_task: id });
+      if (!d.open) return;
+      if (res.error) { if (res.error === "auth") signedOut(); else if (!last) toast(message(res)); return; }
+      const now = JSON.stringify(res.comments);
+      if (now === last) return;
+      last = now;
+      talk.replaceChildren(...res.comments.map(c => {
+        const me = c.author_id === data.me.id;
+        return h("div", { class: "say" + (me ? " me" : "") },
+          !me && avatar(c.author_id, c.name),
+          h("div", { class: "bubble" }, h("p", {}, linkify(c.body)),
+            h("small", {}, (me ? "" : c.name + " · ") + when(c.created_at),
+              me && h("button", { type: "button", title: L.deleteComment, "aria-label": L.deleteComment, onclick: async () => {
+                const r = await rpc("todo_comment_delete", { p_id: c.id });
+                if (r.error) toast(message(r)); changed = true; load();
+              } }, icon("close")))));
+      }), res.comments.length ? "" : h("p", { class: "muted" }, L.noComments));
+      // দেখা অবস্থায় যে কমেন্ট এলো সেটাও দেখা হয়ে গেছে
+      if (t.comments !== res.comments.length) { changed = true; mine.add(id); }
+      body.scrollTop = body.scrollHeight;
+    }
+    async function post() {
+      if (sending || !text.value.trim()) return text.focus();
+      sending = send.disabled = true;
+      const res = await rpc("todo_comment_add", { p_task: id, p_body: text.value });
+      sending = send.disabled = false;
+      if (res.error === "auth") return signedOut();
+      if (res.error) return toast(message(res));
+      text.value = ""; changed = true; await load(); text.focus();
+    }
+
+    const owner = data.me.admin && ownerName(t.owner_id);
+    const body = h("div", { class: "fields" },
+      h("div", { class: "meta" }, h("span", { class: "stage-tag " + t.status }, h("i", { class: "dot" }), L.cols[t.status]),
+        owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
+        t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
+      t.details && h("p", { class: "details full" }, linkify(t.details)),
+      data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, pics),
+      data.comments && h("div", { class: "field" }, h("h3", {}, L.comments), talk));
+    const d = openDialog(h("form", { class: "task-form", onsubmit: e => { e.preventDefault(); post(); } },
+      h("header", {}, h("h2", { id: "d-head" }, t.title),
+        h("div", { class: "head-tools" },
+          editable(t) && h("button", { type: "button", class: "icon-btn", title: L.edit, "aria-label": L.edit, onclick: () => {
+            if (text.value.trim() && !confirm(L.discard)) return;
+            text.value = ""; d.close(); taskDialog(task() || t);
+          } }, icon("edit")),
+          h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close")))),
+      body, data.comments && h("footer", { class: "actions compose" }, text, send)));
+    d.classList.add("task-dialog", "detail"); d.setAttribute("aria-labelledby", "d-head");
+    guard(d, () => !!text.value.trim(), () => sending);
+    if (canAdd) d.addFiles = addFiles;
+    text.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
+    drawPics();
+    const poll = data.comments && setInterval(() => { if (!document.hidden) load(); }, 10000);
+    d.addEventListener("close", () => { clearInterval(poll); if (changed && data) { mine.add(id); refresh(true); } });
+    if (data.comments) load();
+    if (files.length) addFiles(files);
+  }
+
+  function accountDialog() {
+    const { admin } = data.me;
+    const field = (id, auto) => h("input", admin
+      ? { id, type: "password", autocomplete: auto, required: true, maxlength: 72 }
+      : { id, type: "password", inputmode: "numeric", autocomplete: auto, required: true, maxlength: 4, class: "pin" });
+    const old = field("a-old", "current-password"), next = field("a-new", "new-password"), error = h("p", { class: "error", role: "alert" });
+    const value = el => admin ? el.value : digits(el.value.trim());
+    const save = h("button", { class: "btn primary" }, L.save);
+    const d = openDialog(h("form", { onsubmit: async e => {
+      e.preventDefault(); error.textContent = ""; save.disabled = true;
+      const res = await rpc("todo_set_pin", { p_old: value(old), p_new: value(next) });
+      save.disabled = false;
+      if (res.error === "auth") return signedOut();
+      if (res.error) { error.textContent = admin && res.error === "wrong_pin" ? L.badLogin : message(res); return; }
+      d.close(); toast(L.pinChanged);
+    } },
+      h("h2", {}, admin ? L.accountAdmin : L.account),
+      h("input", { type: "text", autocomplete: "username", value: data.me.name, hidden: true }),
+      h("label", { for: "a-old" }, admin ? L.oldPassword : L.oldPin), old,
+      h("label", { for: "a-new" }, admin ? L.newPassword : L.newPin), next, error,
+      h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)));
+    old.focus();
+  }
+
   function taskDialog(t = null, high = false, files = []) {
     const admin = data.me.admin, early = !t || t.status === "list" || t.status === "high";
     const title = h("input", { id: "t-title", class: "t-title", required: true, maxlength: 200, autocomplete: "off", value: t?.title || "", placeholder: L.titlePh });
@@ -509,12 +784,12 @@
         if (res.error === "auth") signedOut(); else if (res.error) toast(message(res));
         return res.error ? null : res;
       };
-      save.disabled = true;
+      save.disabled = true; mine.clear();
       const ok = await (async () => {
         const res = await step("todo_save", { p_id: taskId, p_title: title.value, p_details: details.value,
           p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null });
         if (!res) return false;
-        taskId = taskId || res.id;      // মাঝপথে ছবি আটকালে আবার চাপলে নতুন কাজ না খুলে এটাতেই যাবে
+        taskId = taskId || res.id; mine.add(taskId);      // মাঝপথে ছবি আটকালে আবার চাপলে নতুন কাজ না খুলে এটাতেই যাবে
         if (owner) owner.disabled = true;
         while (removed.length) { if (!await step("todo_image_delete", { p_id: removed[0] })) return false; removed.shift(); }
         const fresh = shots.filter(s => !s.id);
@@ -529,6 +804,7 @@
       save.disabled = false; save.replaceChildren(...label);
       if (!data) return;                // লগআউট হয়ে গেছে
       if (ok) { d.close(); toast(t ? L.saved : L.added); }
+      if (taskId) mine.add(taskId);
       await refresh();
     }
 
@@ -537,7 +813,7 @@
       h("header", {},
         h("div", {}, h("h2", { id: "t-head" }, t ? L.editTask : L.newTask),
           t ? null : h("p", { class: "muted" }, admin ? L.subNewAdmin : L.subNew)),
-        h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.close() }, icon("close"))),
+        h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
         h("div", { class: "field" }, h("label", { for: "t-details" }, L.details, optional()), details),
@@ -555,8 +831,11 @@
           const res = await act("todo_delete", { p_id: t.id }, L.deleted);
           if (!res.error) d.close();
         } }, L.del),
-        h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)));
+        h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
+    const state = () => JSON.stringify([title.value.trim(), details.value.trim(), due.value, prio.checked, shots.map(s => s.id || "new"), removed]);
+    const clean = state();
+    guard(d, () => state() !== clean, () => save.disabled);
     if (data.images) d.addFiles = addFiles;
     title.focus();
     if (files.length) addFiles(files);
@@ -609,8 +888,10 @@
 
   // ---------- start ----------
   document.title = APP_NAME; document.documentElement.lang = lang;
-  const idle = () => data && !document.hidden && !dragId && !document.querySelector("dialog") && document.activeElement?.tagName !== "SELECT";
-  setInterval(() => { if (idle()) refresh(true); }, 15000);
-  document.addEventListener("visibilitychange", () => { if (idle()) refresh(true); });
+  const idle = () => data && !dragId && !document.querySelector("dialog") && document.activeElement?.tagName !== "SELECT";
+  // ট্যাব পেছনে থাকলেও মিনিটে একবার দেখি, যাতে ট্যাবের নামে (১) এর মতো সংখ্যা আসে
+  let tick = 0;
+  setInterval(() => { if (idle() && (!document.hidden || ++tick % 4 === 0)) refresh(true); }, 15000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && idle()) refresh(true); });
   if (localStorage.getItem(TOKEN)) refresh(); else showLogin();
 })();

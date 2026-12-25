@@ -44,13 +44,22 @@ create table if not exists public.todo_images (
 );
 alter table public.todo_images alter column data set storage external;
 create index if not exists todo_images_task on public.todo_images(task_id);
+create table if not exists public.todo_comments (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.todo_tasks(id) on delete cascade,
+  author_id uuid not null references public.todo_users(id) on delete cascade,
+  body text not null,
+  created_at timestamptz not null default clock_timestamp()
+);
+create index if not exists todo_comments_task on public.todo_comments(task_id, created_at);
 
 -- টেবিলে সরাসরি কারও ঢোকার অনুমতি নেই; সব কাজ নিচের ফাংশন দিয়ে হয়
 alter table public.todo_users enable row level security;
 alter table public.todo_sessions enable row level security;
 alter table public.todo_tasks enable row level security;
 alter table public.todo_images enable row level security;
-revoke all on public.todo_users, public.todo_sessions, public.todo_tasks, public.todo_images from public, anon, authenticated;
+alter table public.todo_comments enable row level security;
+revoke all on public.todo_users, public.todo_sessions, public.todo_tasks, public.todo_images, public.todo_comments from public, anon, authenticated;
 
 -- ---------- ভেতরের helper ----------
 create or replace function public.todo_key(p text) returns text
@@ -132,6 +141,7 @@ begin
   if me.id is null then return json_build_object('error','auth'); end if;
   return json_build_object(
     'images', true,
+    'comments', true,
     'me', json_build_object('id', me.id, 'name', me.name, 'admin', me.is_admin),
     'clients', case when me.is_admin then (
       select coalesce(json_agg(json_build_object('id', id, 'name', name,
@@ -142,7 +152,10 @@ begin
                'details', details, 'due', due, 'status', status, 'created_at', created_at,
                'done_at', done_at, 'images', (
                  select coalesce(json_agg(i.id order by i.created_at), '[]'::json)
-                 from public.todo_images i where i.task_id = todo_tasks.id)) order by position, created_at), '[]'::json)
+                 from public.todo_images i where i.task_id = todo_tasks.id),
+               'comments', (select count(*) from public.todo_comments c where c.task_id = todo_tasks.id),
+               'last_by', (select c.author_id from public.todo_comments c where c.task_id = todo_tasks.id
+                           order by c.created_at desc limit 1)) order by position, created_at), '[]'::json)
       from public.todo_tasks where me.is_admin or owner_id = me.id));
 end $$;
 
@@ -249,11 +262,12 @@ begin
     return json_build_object('error','bad_image');
   end if;
   perform pg_advisory_xact_lock(748202);
+  -- কাজ শুরু হয়ে গেলেও ক্লায়েন্ট ছবি যোগ করতে পারে (বাদ দিতে পারে না)
   select * into t from public.todo_tasks where id = p_task;
-  if t.id is null or not (me.is_admin or (t.owner_id = me.id and t.status in ('list','high'))) then
+  if t.id is null or not (me.is_admin or t.owner_id = me.id) then
     return json_build_object('error','not_allowed');
   end if;
-  if (select count(*) from public.todo_images where task_id = p_task) >= 6 then
+  if (select count(*) from public.todo_images where task_id = p_task) >= 10 then
     return json_build_object('error','too_many_images');
   end if;
   -- ফ্রি ডাটাবেস ৫০০ MB: মোট ৩৫০ MB আর প্রতি ক্লায়েন্ট ৬০ MB পর্যন্ত
@@ -301,6 +315,67 @@ begin
     where i.id = any(p_ids[1:60]) and (me.is_admin or t.owner_id = me.id)));
 end $$;
 
+-- ---------- কমেন্ট ----------
+create or replace function public.todo_comment_list(p_token text, p_task uuid)
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if not exists (select 1 from public.todo_tasks where id = p_task and (me.is_admin or owner_id = me.id)) then
+    return json_build_object('error','not_allowed');
+  end if;
+  return json_build_object('comments', (
+    select coalesce(json_agg(json_build_object('id', c.id, 'author_id', c.author_id, 'name', u.name,
+             'body', c.body, 'created_at', c.created_at) order by c.created_at), '[]'::json)
+    from public.todo_comments c join public.todo_users u on u.id = c.author_id where c.task_id = p_task));
+end $$;
+
+create or replace function public.todo_comment_add(p_token text, p_task uuid, p_body text)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if length(btrim(coalesce(p_body,''))) not between 1 and 2000 then return json_build_object('error','bad_comment'); end if;
+  if not exists (select 1 from public.todo_tasks where id = p_task and (me.is_admin or owner_id = me.id)) then
+    return json_build_object('error','not_allowed');
+  end if;
+  if (select count(*) from public.todo_comments where task_id = p_task) >= 300 then
+    return json_build_object('error','too_many_comments');
+  end if;
+  insert into public.todo_comments(task_id, author_id, body) values (p_task, me.id, btrim(p_body));
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.todo_comment_delete(p_token text, p_id uuid)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  delete from public.todo_comments where id = p_id and author_id = me.id;
+  if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
+end $$;
+
+-- নিজের PIN / পাসওয়ার্ড বদল। পুরনোটা todo_login দিয়েই যাচাই হয়, তাই ভুলের হিসাব আর লকও একই থাকে
+create or replace function public.todo_set_pin(p_token text, p_old text, p_new text)
+returns json language plpgsql security definer set search_path = '' as $$
+declare
+  me public.todo_users := public.todo_me(p_token);
+  r json;
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if me.is_admin and (length(coalesce(p_new,'')) not between 10 and 72 or octet_length(p_new) > 72 or p_new = p_old) then
+    return json_build_object('error','bad_password');
+  end if;
+  if not me.is_admin and coalesce(p_new,'') !~ '^[0-9]{3,4}$' then return json_build_object('error','bad_pin'); end if;
+  r := public.todo_login(me.name, p_old);
+  if r->>'error' is not null then return r; end if;
+  update public.todo_users set secret = extensions.crypt(p_new,
+    extensions.gen_salt('bf', case when me.is_admin then 10 else 8 end)) where id = me.id;
+  delete from public.todo_sessions where user_id = me.id and token_hash <> public.todo_hash(p_token);
+  return json_build_object('ok', true);
+end $$;
+
 -- p_pin দিলে নতুন PIN সেট হয় ও লক খোলে; p_delete = true হলে ক্লায়েন্ট ও তার সব কাজ মুছে যায়
 create or replace function public.todo_client(p_token text, p_id uuid, p_pin text default null, p_delete boolean default false)
 returns json language plpgsql security definer set search_path = '' as $$
@@ -327,6 +402,8 @@ grant execute on function
   public.todo_login(text,text,boolean), public.todo_logout(text), public.todo_board(text),
   public.todo_save(text,uuid,text,text,date,boolean,uuid), public.todo_move(text,uuid,text,uuid),
   public.todo_image_add(text,uuid,text,text), public.todo_image_delete(text,uuid),
+  public.todo_comment_list(text,uuid), public.todo_comment_add(text,uuid,text),
+  public.todo_comment_delete(text,uuid), public.todo_set_pin(text,text,text),
   public.todo_image(text,uuid), public.todo_thumbs(text,uuid[]),
   public.todo_delete(text,uuid), public.todo_client(text,uuid,text,boolean)
   to anon;
