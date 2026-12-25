@@ -38,6 +38,7 @@ self.addEventListener("fetch", e => {
 self.addEventListener("push", e => e.waitUntil((async () => {
   let d = {};
   try { d = e.data.json(); } catch { /* খালি বা ভাঙা বার্তা */ }
+  if (d.company) d.title = `${d.company} · ${d.title}`;
   const S = self.STRINGS[d.lang] || self.STRINGS.en;
   const [title, body] = S.push[d.kind] ? S.push[d.kind](d, S) : ["Todo", ""];
   const tag = d.task || d.kind || "todo";      // একই কাজের নতুন খবর আগেরটার জায়গায় বসে

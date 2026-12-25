@@ -17,7 +17,7 @@
     return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
   };
 
-  let data = null, snapshot = "", filter = null, query = "", allDone = false, version = 0, dragId = null, entered = false;
+  let data = null, snapshot = "", filter = null, company = null, query = "", allDone = false, version = 0, dragId = null, entered = false;
 
   // ---------- helpers ----------
   // সব লেখা text node হিসেবে বসে, তাই ক্লায়েন্টের লেখা থেকে HTML/script চলতে পারে না
@@ -111,6 +111,7 @@
     snapshot = s; data = res;
     syncSeen();
     if (filter && filter !== res.me.id && !res.clients.some(c => c.id === filter)) filter = null;
+    if (company && company !== "none" && companyOf(company)?.owner_id !== scopeOwner()) company = null;
     render();
     const now = newTasks().length;
     if (before !== null && now > before && !toast.action) toast(L.arrived(num(now)));
@@ -128,7 +129,7 @@
   function signedOut() {
     version++; localStorage.removeItem(TOKEN);
     thumbs.clear(); full.clear(); wanted.clear(); loading.clear(); markDrop(null);
-    data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; query = ""; allDone = false;
+    data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; company = null; query = ""; allDone = false;
     document.title = APP_NAME; navigator.clearAppBadge?.().catch(() => {});
     document.querySelectorAll("dialog").forEach(d => d.remove());
     showLogin();
@@ -172,6 +173,21 @@
       let small = Math.min(1, 420 / Math.min(w, hgt), 900 / Math.max(w, hgt)), thumb = draw(small, .72);
       for (let i = 0; thumb.length > 8e4 && i < 6; i++) thumb = draw(small *= .75, .65);
       return { data: out, thumb };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function shrinkLogo(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const c = document.createElement("canvas"), g = c.getContext("2d"), side = c.width = c.height = 256;
+      const w = img.naturalWidth, t = img.naturalHeight, k = side / Math.max(w, t);
+      if (!w || !t) throw new Error("empty image");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, side, side);
+      g.drawImage(img, (side - w * k) / 2, (side - t * k) / 2, w * k, t * k);
+      const out = c.toDataURL("image/jpeg", .88);
+      if (!out.startsWith(JPEG)) throw new Error("encode failed");
+      return out.slice(JPEG.length);
     } finally { URL.revokeObjectURL(url); }
   }
 
@@ -380,12 +396,16 @@
   }
 
   // ---------- board ----------
+  // এখন বোর্ডে যা দেখানো হচ্ছে: বাছাই করা ক্লায়েন্ট, আর তার বাছাই করা কোম্পানি
+  const companyOf = id => data.companies?.find(c => c.id === id);
+  const scopeOwner = () => data.me.admin ? filter : data.me.id;
+  const inScope = t => (!filter || t.owner_id === filter) && (!company || (company === "none" ? !t.company_id : t.company_id === company));
   const openCount = id => data.tasks.filter(t => t.status !== "done" && (!id || t.owner_id === id)).length;
   const ownerName = id => id === data.me.id ? L.mine : (data.clients.find(c => c.id === id) || {}).name || "";
   function visible(status) {
     const q = query.trim().toLowerCase();
-    const list = data.tasks.filter(t => t.status === status && (!filter || t.owner_id === filter) &&
-      (!q || `${t.title} ${t.details} ${ownerName(t.owner_id)}`.toLowerCase().includes(q)));
+    const list = data.tasks.filter(t => t.status === status && inScope(t) &&
+      (!q || `${t.title} ${t.details} ${ownerName(t.owner_id)} ${companyOf(t.company_id)?.name || ""}`.toLowerCase().includes(q)));
     return status === "done" ? list.sort((a, b) => (b.done_at || "").localeCompare(a.done_at || "")) : list;
   }
 
@@ -414,12 +434,12 @@
         h("div", { class: "bar" },
           h("div", { class: "heading" },
             h("h1", {}, me.admin ? (filter ? ownerName(filter) : L.all) : L.myTasks),
-            h("span", { class: "muted" }, L.left(num(openCount(filter)))),
+            h("span", { class: "muted" }, L.left(num(data.tasks.filter(t => t.status !== "done" && inScope(t)).length))),
             h("button", { class: "new-pill", hidden: true, title: L.markSeen, "aria-label": L.markSeen,
               onclick: () => markSeen(data.tasks.map(t => t.id)) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask),
           meter()),
-        pushBanner(),
+        pushBanner(), companyBar(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
         h("div", { class: entered ? "board" : "board enter", onscroll: activeTab }))));
     renderBoard();
@@ -428,6 +448,73 @@
     entered = true; activeTab();
     window.scrollTo(0, pageY);
     if (searching) { search.focus(); search.setSelectionRange(caret, caret); }
+  }
+
+  // ---------- কোম্পানি ----------
+  const companyLogo = c => h("span", { class: "co-logo " + (c.logo_id ? "" : colorOf(c.id)), "aria-hidden": "true" },
+    c.logo_id ? thumbImg(c.logo_id) : [...c.name][0]);
+  function companyBar() {
+    const own = scopeOwner();
+    if (!data.companies || !own) return false;
+    const list = data.companies.filter(c => c.owner_id === own), mineAll = data.tasks.filter(t => t.owner_id === own && t.status !== "done");
+    const pick = (id, label, extra) => h("button", { class: "co", "aria-pressed": String(company === id), "data-co": id && id !== "none" ? id : null,
+      onclick: () => { company = id; render(); } }, extra, h("span", {}, label),
+      h("b", {}, num(mineAll.filter(t => !id || (id === "none" ? !t.company_id : t.company_id === id)).length)));
+    const now = company && companyOf(company);
+    return h("section", { class: "companies", "aria-label": L.companies },
+      h("div", { class: "co-row" },
+        list.length > 0 && pick(null, L.allCompanies),
+        list.map(c => pick(c.id, c.name, companyLogo(c))),
+        list.length > 0 && data.tasks.some(t => t.owner_id === own && !t.company_id) && pick("none", L.noCompany),
+        h("button", { class: "co add-co", onclick: () => companyDialog(null, own) }, icon("plus"), L.addCompany)),
+      now && h("div", { class: "co-profile" }, companyLogo(now),
+        h("div", {}, h("h2", {}, now.name), now.about && h("p", {}, linkify(now.about))),
+        h("button", { class: "icon-btn", title: L.editCompany, "aria-label": L.editCompany, onclick: () => companyDialog(now) }, icon("edit"))));
+  }
+  function companyDialog(c, own) {
+    let logo = null;                      // null = যেমন আছে, "" = বাদ, নইলে নতুন ছবি
+    const name = h("input", { id: "co-name", required: true, maxlength: 60, autocomplete: "off", value: c?.name || "", placeholder: L.companyPh });
+    const about = h("textarea", { id: "co-about", rows: 4, maxlength: 2000, value: c?.about || "", placeholder: L.aboutPh });
+    const picker = h("input", { type: "file", id: "co-file", accept: "image/*", hidden: true, onchange: () => { const f = [...picker.files]; picker.value = ""; addFiles(f); } });
+    const box = h("div", { class: "logo-edit" });
+    const draw = () => {
+      const has = logo || (logo === null && c?.logo_id);
+      box.replaceChildren(h("button", { type: "button", class: has ? "co-logo" : "drop small", "aria-label": L.chooseLogo, onclick: () => picker.click() },
+          logo ? h("img", { src: JPEG + logo, alt: "", draggable: "false" }) : has ? thumbImg(c.logo_id) : icon("image")),
+        h("button", { type: "button", class: "btn", onclick: () => picker.click() }, L.chooseLogo),
+        has ? h("button", { type: "button", class: "icon-btn", title: L.removeLogo, "aria-label": L.removeLogo, onclick: () => { logo = ""; draw(); } }, icon("close")) : "");
+    };
+    async function addFiles(files) {
+      if (!files[0]) return;
+      try { logo = await shrinkLogo(files[0]); draw(); } catch (e) { console.warn("logo", e); toast(L.errors.bad_image); }
+    }
+    const save = h("button", { class: "btn primary" }, c ? L.save : L.addCompany);
+    const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
+      e.preventDefault(); save.disabled = true;
+      const res = await rpc("todo_company_save", { p_id: c?.id || null, p_name: name.value, p_about: about.value, p_logo: logo, p_owner: own || null });
+      save.disabled = false;
+      if (res.error === "auth") return signedOut();
+      if (res.error) return toast(message(res));
+      if (!c) company = res.id;           // নতুন কোম্পানির বোর্ডেই নিয়ে যাই
+      d.close(); toast(L.companySaved); version++; snapshot = ""; await refresh();
+    } },
+      h("header", {}, h("h2", { id: "co-head" }, c ? L.editCompany : L.newCompany),
+        h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
+      h("div", { class: "fields" },
+        h("div", { class: "field" }, h("label", { for: "co-name" }, L.companyName), name),
+        h("div", { class: "field" }, h("label", { for: "co-file" }, L.logo, h("small", {}, L.optional)), picker, box),
+        h("div", { class: "field" }, h("label", { for: "co-about" }, L.about, h("small", {}, L.optional)), about)),
+      h("footer", { class: "actions" },
+        c && h("button", { type: "button", class: "btn danger", onclick: async () => {
+          if (!confirm(L.confirmCompany(c.name))) return;
+          const res = await act("todo_company_delete", { p_id: c.id }, L.companyDeleted);
+          if (!res.error) d.close();
+        } }, L.delCompany),
+        h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
+    d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "co-head");
+    const state = () => JSON.stringify([name.value.trim(), about.value.trim(), logo]), clean = state();
+    guard(d, () => state() !== clean, () => save.disabled);
+    d.addFiles = addFiles; draw(); name.focus();
   }
 
   // ---------- ফোনের ট্যাব ----------
@@ -446,14 +533,14 @@
   // কোন ধাপে কয়টা কাজ, এক নজরে (সংখ্যাগুলো কলামেও লেখা থাকে)
   function meter() {
     return h("div", { class: "meter", "aria-hidden": "true" }, COLUMNS.map(k => {
-      const n = data.tasks.filter(t => t.status === k && (!filter || t.owner_id === filter)).length;
+      const n = data.tasks.filter(t => t.status === k && inScope(t)).length;
       return n > 0 && h("i", { class: k, style: `flex-grow:${n}` });
     }));
   }
 
   function sidebar() {
     const row = (id, name, extra) => h("div", { class: "side-row" + (filter === id ? " on" : "") },
-      h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; render(); } },
+      h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; company = null; render(); } },
         !id ? icon("grid") : id === data.me.id ? icon("user") : avatar(id, name), h("span", {}, name),
         h("i", { class: "new-dot", "data-new-of": id || "" }), h("b", {}, num(openCount(id)))), extra);
     return h("aside", { class: "side" }, logo(),
@@ -625,13 +712,18 @@
     document.querySelectorAll("[data-new-of]").forEach(el =>
       el.classList.toggle("has-new", fresh.some(t => !el.dataset.newOf || t.owner_id === el.dataset.newOf)));
     document.querySelectorAll(".tabs button").forEach(el =>
-      el.classList.toggle("has-new", fresh.some(t => t.status === el.dataset.key && (!filter || t.owner_id === filter))));
+      el.classList.toggle("has-new", fresh.some(t => t.status === el.dataset.key && inScope(t))));
+    document.querySelectorAll("[data-co]").forEach(el => el.classList.toggle("has-new", fresh.some(t => t.company_id === el.dataset.co)));
     const pill = document.querySelector(".new-pill");
     if (pill) { pill.hidden = !fresh.length; pill.querySelector("b").textContent = L.newCount(num(fresh.length)); }
     document.title = (fresh.length ? `(${fresh.length}) ` : "") + APP_NAME;
     if (navigator.setAppBadge) (fresh.length ? navigator.setAppBadge(fresh.length) : navigator.clearAppBadge()).catch(() => {});
   }
 
+  function companyTag(t) {
+    const c = companyOf(t.company_id);
+    return c && h("span", { class: "owner co-tag" }, companyLogo(c), c.name);
+  }
   const coarse = matchMedia("(pointer: coarse)").matches;
   function card(t, prev, i) {
     const { admin } = data.me, done = t.status === "done";
@@ -652,6 +744,7 @@
           h("button", { class: "shot", title: L.openImage, "aria-label": `${t.title}: ${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) },
             thumbImg(id), n === 2 && t.images.length > 3 && h("span", {}, "+" + num(t.images.length - 3))))),
         h("div", { class: "meta" },
+          companyTag(t),
           admin && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), ownerName(t.owner_id)),
           t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
           dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
@@ -752,7 +845,7 @@
     const owner = data.me.admin && ownerName(t.owner_id);
     const body = h("div", { class: "fields" },
       h("div", { class: "meta" }, h("span", { class: "stage-tag " + t.status }, h("i", { class: "dot" }), L.cols[t.status]),
-        owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
+        companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
         t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
       t.details && h("p", { class: "details full" }, linkify(t.details)),
       data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, pics),
@@ -840,6 +933,18 @@
 
     const owner = admin && !t && h("select", { id: "t-owner" },
       [data.me, ...data.clients].map(c => h("option", { value: c.id, selected: c.id === filter }, ownerName(c.id))));
+    // কোম্পানির তালিকা বাছাই করা ক্লায়েন্ট অনুযায়ী বদলায়
+    const co = h("select", { id: "t-company", onchange: () => coPick = co.value });
+    let coPick = t ? t.company_id || "" : company && company !== "none" ? company : "";
+    const coField = h("div", { class: "field" }, h("label", { for: "t-company" }, L.company), co);
+    const syncCompany = () => {
+      const own = t ? t.owner_id : owner ? owner.value : data.me.id, list = (data.companies || []).filter(c => c.owner_id === own);
+      if (!list.some(c => c.id === coPick)) coPick = "";
+      co.replaceChildren(h("option", { value: "" }, L.noCompany), ...list.map(c => h("option", { value: c.id, selected: c.id === coPick }, c.name)));
+      coField.hidden = !list.length;
+    };
+    if (owner) owner.addEventListener("change", syncCompany);
+    syncCompany();
     const save = h("button", { class: "btn primary" }, !t && icon("plus"), t ? L.save : L.add);
 
     // সেভ চাপার আগে পর্যন্ত ছবি যোগ/বাদ শুধু ফর্মেই থাকে
@@ -879,7 +984,8 @@
       save.disabled = true; mine.clear();
       const ok = await (async () => {
         const res = await step("todo_save", { p_id: taskId, p_title: title.value, p_details: details.value,
-          p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null });
+          p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null,
+          ...(data.companies && { p_company: co.value || null }) });
         if (!res) return false;
         taskId = taskId || res.id; mine.add(taskId);      // মাঝপথে ছবি আটকালে আবার চাপলে নতুন কাজ না খুলে এটাতেই যাবে
         if (owner) owner.disabled = true;
@@ -908,6 +1014,7 @@
         h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
+        owner && h("div", { class: "field" }, h("label", { for: "t-owner" }, L.owner), owner), coField,
         h("div", { class: "field" }, h("label", { for: "t-details" }, L.details, optional()), details),
         data.images && h("div", { class: "field" }, h("label", { for: "t-files" }, L.images, optional()), picker, grid),
         early && h("fieldset", { class: "field" }, h("legend", {}, L.priority),
@@ -915,8 +1022,7 @@
             option(radio("t-normal", !isHigh), "normal", "list", L.normal, L.normalSub),
             option(prio, "high", "flag", L.high, L.highSub))),
         h("div", { class: "field" }, h("label", { for: "t-due" }, L.due, optional()),
-          h("div", { class: "due-row" }, quick, h("div", { class: "date" }, due, clear))),
-        owner && h("div", { class: "field" }, h("label", { for: "t-owner" }, L.owner), owner)),
+          h("div", { class: "due-row" }, quick, h("div", { class: "date" }, due, clear)))),
       h("footer", { class: "actions" },
         t && h("button", { type: "button", class: "btn danger", onclick: async () => {
           if (!confirm(L.confirmTask(t.title))) return;
@@ -925,7 +1031,7 @@
         } }, L.del),
         h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
-    const state = () => JSON.stringify([title.value.trim(), details.value.trim(), due.value, prio.checked, shots.map(s => s.id || "new"), removed]);
+    const state = () => JSON.stringify([title.value.trim(), details.value.trim(), due.value, prio.checked, co.value, shots.map(s => s.id || "new"), removed]);
     const clean = state();
     guard(d, () => state() !== clean, () => save.disabled);
     if (data.images) d.addFiles = addFiles;

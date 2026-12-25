@@ -30,6 +30,9 @@ window.demoRpc = (() => {
   return async (fn, a) => {
     const db = JSON.parse(localStorage.getItem(KEY)) || seed();
     db.images ||= []; db.comments ||= [];
+    db.companies ||= db.users.some(u => u.id === "c1") ? [
+      { id: "co1", owner_id: "c1", name: "Rahim Foods", about: "Restaurant and catering.\nBrand colour: blue. https://example.com", logo_id: null },
+      { id: "co2", owner_id: "c1", name: "Rahim Travels", about: "", logo_id: null }] : [];
     const me = db.users.find(u => u.id === db.sessions[a.p_token]);
     const task = db.tasks.find(t => t.id === a.p_id);
     const early = t => t.status === "list" || t.status === "high";
@@ -54,6 +57,7 @@ window.demoRpc = (() => {
           images: true, comments: true,
           me: { id: me.id, name: me.name, admin: !!me.admin },
           clients: me.admin ? db.users.filter(u => !u.admin).map(u => ({ id: u.id, name: u.name, locked: false })) : [],
+          companies: db.companies.filter(c => me.admin || c.owner_id === me.id).map(({ logo, ...c }) => c),
           tasks: db.tasks.filter(t => me.admin || t.owner_id === me.id)
             .map(t => ({ ...t, images: db.images.filter(i => i.task_id === t.id).map(i => i.id),
               comments: db.comments.filter(c => c.task_id === t.id).length,
@@ -62,7 +66,7 @@ window.demoRpc = (() => {
       },
       todo_save() {
         const status = a.p_high ? "high" : "list";
-        const data = { title: a.p_title.trim(), details: a.p_details.trim(), due: a.p_due };
+        const data = { title: a.p_title.trim(), details: a.p_details.trim(), due: a.p_due, company_id: a.p_company || null };
         if (!data.title) return err("bad_task");
         let id = a.p_id;
         if (!id) {
@@ -97,7 +101,22 @@ window.demoRpc = (() => {
       },
       todo_image_delete() { db.images = db.images.filter(i => i.id !== a.p_id); return { ok: true }; },
       todo_image() { const i = db.images.find(x => x.id === a.p_id); return i ? { data: i.data } : err("not_allowed"); },
-      todo_thumbs() { return { thumbs: Object.fromEntries(db.images.filter(i => a.p_ids.includes(i.id)).map(i => [i.id, i.thumb])) }; },
+      todo_thumbs() { return { thumbs: Object.fromEntries([...db.companies.map(c => ({ id: c.logo_id, thumb: c.logo })), ...db.images].filter(i => a.p_ids.includes(i.id)).map(i => [i.id, i.thumb])) }; },
+      todo_company_save() {
+        const own = (me.admin && a.p_owner) || me.id, name = a.p_name.trim();
+        let c = db.companies.find(x => x.id === a.p_id);
+        if (!name) return err("bad_company");
+        if (db.companies.some(x => x !== c && x.owner_id === (c?.owner_id || own) && norm(x.name) === norm(name))) return err("company_taken");
+        if (!c) db.companies.push(c = { id: uid(), owner_id: own, logo_id: null });
+        Object.assign(c, { name, about: a.p_about.trim() });
+        if (a.p_logo != null) Object.assign(c, { logo: a.p_logo, logo_id: a.p_logo ? uid() : null });
+        return { ok: true, id: c.id };
+      },
+      todo_company_delete() {
+        db.companies = db.companies.filter(c => c.id !== a.p_id);
+        db.tasks.forEach(t => { if (t.company_id === a.p_id) t.company_id = null; });
+        return { ok: true };
+      },
       todo_comment_list() {
         return { comments: db.comments.filter(c => c.task_id === a.p_task)
           .map(c => ({ ...c, name: db.users.find(u => u.id === c.author_id)?.name || "" })) };

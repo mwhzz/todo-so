@@ -295,6 +295,31 @@ button.who:hover { background: var(--well); }
 .push-set b { font-weight: 600; font-size: 15px; }
 .push-set .actions { margin: 0; }
 
+/* companies */
+.companies { padding: 14px 32px 0; }
+.co-row { display: flex; gap: 8px; margin: 0 -32px; padding: 2px 32px; overflow-x: auto; scrollbar-width: none; }
+.co { position: relative; display: inline-flex; align-items: center; gap: 9px; flex: none; min-height: 44px; padding: 5px 14px; border-radius: 13px; background: #fff; box-shadow: var(--lift); font-weight: 600; transition: background .15s; }
+.co span:not(.co-logo) { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.co b { color: var(--muted); font-size: 15px; font-weight: 600; }
+.co:hover { background: var(--tint); }
+.co[aria-pressed=true] { background: var(--forest); color: #fff; }
+.co[aria-pressed=true] b { color: var(--lime); }
+.co.has-new::after { content: ""; position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: #7fb51f; }
+.add-co { background: none; box-shadow: none; color: var(--green); }
+.co-logo { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; flex: none; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgb(15 44 30 / .1); color: #fff; font-size: 14px; font-weight: 700; line-height: 1; text-transform: uppercase; }
+.co-logo.h0 { background: #8a3aa0; } .co-logo.h1 { background: #a85a0c; } .co-logo.h2 { background: #15708f; }
+.co-logo.h3 { background: #b03a2a; } .co-logo.h4 { background: #3a57b8; } .co-logo.h5 { background: #1f7a5c; }
+.co-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.co-profile { display: flex; align-items: flex-start; gap: 16px; margin-top: 12px; padding: 16px 12px 16px 16px; border-radius: 18px; background: #fff; box-shadow: var(--lift); }
+.co-profile > .co-logo { width: 56px; height: 56px; border-radius: 15px; font-size: 25px; }
+.co-profile > div { flex: 1; min-width: 0; align-self: center; }
+.co-profile h2 { font-size: 20px; font-weight: 600; line-height: 1.3; font-stretch: 112%; overflow-wrap: anywhere; }
+.co-profile p { margin-top: 2px; max-width: 75ch; color: var(--muted); font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.co-profile a { color: var(--green); font-weight: 500; }
+.co-tag .co-logo { width: 22px; height: 22px; border-radius: 7px; font-size: 12px; }
+.logo-edit { display: flex; align-items: center; gap: 12px; }
+.logo-edit .co-logo, .logo-edit .drop { width: 72px; height: 72px; border-radius: 18px; }
+
 /* task detail */
 .detail h2 { font-size: 24px; padding-top: 5px; min-width: 0; }
 .head-tools { display: flex; flex: none; }
@@ -365,6 +390,10 @@ button.who:hover { background: var(--well); }
   .option { padding: 12px; gap: 10px; }
 }
 @media (max-width: 600px) {
+  .companies { padding: 0 16px 8px; }
+  .co-row { margin: 0 -16px; padding: 2px 16px 4px; }
+  .co-profile { margin-top: 8px; gap: 12px; padding: 12px 4px 12px 12px; }
+  .co-profile > .co-logo { width: 48px; height: 48px; font-size: 21px; }
   .ask { margin: 2px 16px 10px; padding: 12px 8px 12px 14px; gap: 10px; }
   .ask p { font-size: 15px; line-height: 1.4; }
   .ask .btn { padding: 8px 14px; }

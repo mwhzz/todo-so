@@ -34,6 +34,20 @@ create table if not exists public.todo_tasks (
   done_at timestamptz
 );
 create index if not exists todo_tasks_owner on public.todo_tasks(owner_id);
+-- এক ক্লায়েন্টের একাধিক কোম্পানি। logo বদলালে logo_id ও বদলায়, তাই ব্রাউজার পুরনোটা দেখায় না
+create table if not exists public.todo_companies (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.todo_users(id) on delete cascade,
+  name text not null,
+  name_key text not null,
+  about text not null default '',
+  logo bytea,
+  logo_id uuid unique,
+  created_at timestamptz not null default clock_timestamp(),
+  unique (owner_id, name_key)
+);
+alter table public.todo_tasks add column if not exists company_id uuid references public.todo_companies(id) on delete set null;
+create index if not exists todo_tasks_company on public.todo_tasks(company_id);
 -- ছবি ব্রাউজারে ছোট করে JPEG হিসেবে আসে; thumb হলো বোর্ডে দেখানোর ছোট কপি
 create table if not exists public.todo_images (
   id uuid primary key default gen_random_uuid(),
@@ -77,6 +91,8 @@ alter table public.todo_sessions enable row level security;
 alter table public.todo_tasks enable row level security;
 alter table public.todo_images enable row level security;
 alter table public.todo_comments enable row level security;
+alter table public.todo_companies enable row level security;
+revoke all on public.todo_companies from public, anon, authenticated;
 alter table public.todo_push_config enable row level security;
 alter table public.todo_push_subs enable row level security;
 alter table public.todo_push_log enable row level security;
@@ -118,6 +134,8 @@ begin
       or exists (select 1 from net._http_response r where r.id = l.request_id);
   exception when others then raise warning 'todo_push cleanup: %', sqlerrm;
   end;
+  p_data := p_data || jsonb_build_object('company', (select o.name from public.todo_tasks x
+    join public.todo_companies o on o.id = x.company_id where x.id::text = p_data->>'task'));
   select jsonb_agg(jsonb_build_object('id', p.id, 'endpoint', p.endpoint, 'p256dh', p.p256dh, 'auth', p.auth, 'lang', p.lang))
     into s
     from public.todo_push_subs p join public.todo_sessions e on e.token_hash = p.token_hash
@@ -204,8 +222,12 @@ begin
       select coalesce(json_agg(json_build_object('id', id, 'name', name,
                'locked', coalesce(locked_until > now(), false)) order by created_at), '[]'::json)
       from public.todo_users where not is_admin) else '[]'::json end,
+    'companies', (
+      select coalesce(json_agg(json_build_object('id', o.id, 'owner_id', o.owner_id, 'name', o.name,
+               'about', o.about, 'logo_id', o.logo_id) order by o.created_at), '[]'::json)
+      from public.todo_companies o where me.is_admin or o.owner_id = me.id),
     'tasks', (
-      select coalesce(json_agg(json_build_object('id', id, 'owner_id', owner_id, 'title', title,
+      select coalesce(json_agg(json_build_object('id', id, 'company_id', company_id, 'owner_id', owner_id, 'title', title,
                'details', details, 'due', due, 'status', status, 'created_at', created_at,
                'done_at', done_at, 'images', (
                  select coalesce(json_agg(i.id order by i.created_at), '[]'::json)
@@ -216,8 +238,9 @@ begin
       from public.todo_tasks where me.is_admin or owner_id = me.id));
 end $$;
 
+drop function if exists public.todo_save(text,uuid,text,text,date,boolean,uuid);
 create or replace function public.todo_save(p_token text, p_id uuid, p_title text, p_details text,
-  p_due date, p_high boolean, p_owner uuid default null)
+  p_due date, p_high boolean, p_owner uuid default null, p_company uuid default null)
 returns json language plpgsql security definer set search_path = '' as $$
 declare
   me public.todo_users := public.todo_me(p_token);
@@ -240,8 +263,11 @@ begin
        (select count(*) from public.todo_tasks where owner_id = own and status <> 'done') >= 200 then
       return json_build_object('error','too_many');
     end if;
-    insert into public.todo_tasks(owner_id, title, details, due, status, position)
-      values (own, btrim(p_title), btrim(coalesce(p_details,'')), p_due, st,
+    if p_company is not null and not exists (select 1 from public.todo_companies where id = p_company and owner_id = own) then
+      return json_build_object('error','not_allowed');
+    end if;
+    insert into public.todo_tasks(owner_id, company_id, title, details, due, status, position)
+      values (own, p_company, btrim(p_title), btrim(coalesce(p_details,'')), p_due, st,
         (select coalesce(max(position), 0) + 1 from public.todo_tasks where status = st))
       returning id into p_id;
     perform public.todo_push(case when me.is_admin then own end, me.id,
@@ -251,9 +277,12 @@ begin
     if t.id is null or not (me.is_admin or (t.owner_id = me.id and t.status in ('list','high'))) then
       return json_build_object('error','not_allowed');
     end if;
+    if p_company is not null and not exists (select 1 from public.todo_companies where id = p_company and owner_id = t.owner_id) then
+      return json_build_object('error','not_allowed');
+    end if;
     if t.status in ('doing','done') then st := t.status; end if;
     update public.todo_tasks set title = btrim(p_title), details = btrim(coalesce(p_details,'')),
-      due = p_due, status = st,
+      due = p_due, status = st, company_id = p_company,
       position = case when st = t.status then position else
         (select coalesce(max(x.position), 0) + 1 from public.todo_tasks x where x.status = st) end
       where id = p_id;
@@ -381,9 +410,70 @@ declare me public.todo_users := public.todo_me(p_token);
 begin
   if me.id is null then return json_build_object('error','auth'); end if;
   return json_build_object('thumbs', (
-    select coalesce(json_object_agg(i.id, replace(encode(i.thumb, 'base64'), chr(10), '')), '{}'::json)
-    from public.todo_images i join public.todo_tasks t on t.id = i.task_id
-    where i.id = any(p_ids[1:60]) and (me.is_admin or t.owner_id = me.id)));
+    select coalesce(json_object_agg(x.id, replace(encode(x.pic, 'base64'), chr(10), '')), '{}'::json) from (
+      select i.id, i.thumb as pic from public.todo_images i join public.todo_tasks t on t.id = i.task_id
+        where i.id = any(p_ids[1:60]) and (me.is_admin or t.owner_id = me.id)
+      union all
+      select o.logo_id, o.logo from public.todo_companies o
+        where o.logo_id = any(p_ids[1:60]) and (me.is_admin or o.owner_id = me.id)) x));
+end $$;
+
+-- ---------- কোম্পানি ----------
+-- p_logo: null হলে আগের লোগো থাকে, খালি হলে মুছে যায়, নইলে নতুন JPEG (base64)
+create or replace function public.todo_company_save(p_token text, p_id uuid, p_name text, p_about text,
+  p_logo text default null, p_owner uuid default null)
+returns json language plpgsql security definer set search_path = '' as $$
+declare
+  me public.todo_users := public.todo_me(p_token);
+  own uuid;
+  k text := public.todo_key(p_name);
+  d bytea;
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if length(k) not between 1 and 60 or length(coalesce(p_about,'')) > 2000 then
+    return json_build_object('error','bad_company');
+  end if;
+  if coalesce(p_logo,'') <> '' then
+    if length(p_logo) > 90000 then return json_build_object('error','bad_image'); end if;
+    begin d := decode(p_logo, 'base64');
+    exception when others then return json_build_object('error','bad_image');
+    end;
+    if substring(d from 1 for 3) <> '\xffd8ff'::bytea then return json_build_object('error','bad_image'); end if;
+  end if;
+  if p_id is null then
+    own := case when me.is_admin then coalesce(p_owner, me.id) else me.id end;
+    if not exists (select 1 from public.todo_users where id = own) then return json_build_object('error','not_allowed'); end if;
+  else
+    select owner_id into own from public.todo_companies where id = p_id and (me.is_admin or owner_id = me.id);
+    if own is null then return json_build_object('error','not_allowed'); end if;
+  end if;
+  perform pg_advisory_xact_lock(748203);
+  if exists (select 1 from public.todo_companies where owner_id = own and name_key = k and id is distinct from p_id) then
+    return json_build_object('error','company_taken');
+  end if;
+  if p_id is null then
+    if (select count(*) from public.todo_companies where owner_id = own) >= 30 then
+      return json_build_object('error','too_many_companies');
+    end if;
+    insert into public.todo_companies(owner_id, name, name_key) values (own, '', k) returning id into p_id;
+  end if;
+  update public.todo_companies set name = regexp_replace(btrim(p_name), '\s+', ' ', 'g'), name_key = k,
+    about = btrim(coalesce(p_about,'')),
+    logo = case when p_logo is null then logo else d end,
+    logo_id = case when p_logo is null then logo_id when d is null then null else gen_random_uuid() end
+    where id = p_id;
+  return json_build_object('ok', true, 'id', p_id);
+end $$;
+
+-- কোম্পানি মুছলে তার কাজগুলো থেকে যায়, শুধু কোম্পানির নাম উঠে যায়
+create or replace function public.todo_company_delete(p_token text, p_id uuid)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  delete from public.todo_companies where id = p_id and (me.is_admin or owner_id = me.id);
+  if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
 end $$;
 
 -- ---------- কমেন্ট ----------
@@ -532,8 +622,9 @@ revoke execute on function public.todo_key(text), public.todo_hash(text), public
 grant usage on schema public to anon;
 grant execute on function
   public.todo_login(text,text,boolean), public.todo_logout(text), public.todo_board(text),
-  public.todo_save(text,uuid,text,text,date,boolean,uuid), public.todo_move(text,uuid,text,uuid),
+  public.todo_save(text,uuid,text,text,date,boolean,uuid,uuid), public.todo_move(text,uuid,text,uuid),
   public.todo_image_add(text,uuid,text,text), public.todo_image_delete(text,uuid),
+  public.todo_company_save(text,uuid,text,text,text,uuid), public.todo_company_delete(text,uuid),
   public.todo_comment_list(text,uuid), public.todo_comment_add(text,uuid,text),
   public.todo_comment_delete(text,uuid), public.todo_set_pin(text,text,text),
   public.todo_push_setup(text,text,text,text,text,text), public.todo_push_on(text,text,text,text,text),
