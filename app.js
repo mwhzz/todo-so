@@ -37,6 +37,7 @@
     clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2", edit: "M4 20h4L19 9l-4-4L4 16v4z",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12l8-8M16 7l3 3",
     grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", user: "M12 4a4 4 0 100 8 4 4 0 000-8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5",
+    image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7",
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
     close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4",
@@ -54,8 +55,12 @@
   const colorOf = id => "h" + [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
   const avatar = (id, name) => h("span", { class: "avatar " + colorOf(id), "aria-hidden": "true" }, [...name.trim()][0] || "?");
   function toast(msg) {
+    // popover হিসেবে দেখাই, নইলে খোলা ফর্মের নিচে ঢাকা পড়ে
+    const top = "showPopover" in $toast;
+    if (top) { $toast.popover = "manual"; if ($toast.matches(":popover-open")) $toast.hidePopover(); $toast.showPopover(); }
     $toast.textContent = msg; $toast.className = "show";
-    clearTimeout(toast.t); toast.t = setTimeout(() => $toast.className = "", 4000);
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => { $toast.className = ""; if (top) $toast.hidePopover(); }, 4000);
   }
   function message(res) {
     return res.error === "locked"
@@ -105,6 +110,7 @@
   }
   function signedOut() {
     version++; localStorage.removeItem(TOKEN);
+    thumbs.clear(); full.clear(); wanted.clear(); loading.clear(); markDrop(null);
     data = null; entered = false; snapshot = ""; filter = null; query = "";
     document.querySelectorAll("dialog").forEach(d => d.remove());
     showLogin();
@@ -121,6 +127,92 @@
       redraw();
     } }, L.other);
   }
+
+  // ---------- images ----------
+  const JPEG = "data:image/jpeg;base64,", MAX_IMAGES = 6;
+  const thumbs = new Map(), full = new Map(), wanted = new Set(), loading = new Set();
+
+  // বড় ছবি ব্রাউজারেই ছোট করি, যাতে দ্রুত যায় আর ডাটাবেস না ভরে
+  async function shrink(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const w = img.naturalWidth, hgt = img.naturalHeight;
+      if (!w || !hgt) throw new Error("empty image");
+      const draw = (scale, quality) => {
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(hgt * scale));
+        const g = c.getContext("2d");
+        g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        const out = c.toDataURL("image/jpeg", quality);
+        if (!out.startsWith(JPEG)) throw new Error("encode failed");
+        return out.slice(JPEG.length);
+      };
+      // মোট pixel ধরে সীমা, তাই লম্বা স্ক্রিনশটের লেখাও পড়া যায়
+      let scale = Math.min(1, Math.sqrt(4e6 / (w * hgt)), 6000 / Math.max(w, hgt)), out = draw(scale, .86);
+      for (let i = 0; out.length > 1.2e6 && i < 6; i++) out = draw(scale *= .8, .78);
+      let small = Math.min(1, 420 / Math.min(w, hgt), 900 / Math.max(w, hgt)), thumb = draw(small, .72);
+      for (let i = 0; thumb.length > 8e4 && i < 6; i++) thumb = draw(small *= .75, .65);
+      return { data: out, thumb };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function thumbImg(id) {
+    const img = h("img", { alt: "", draggable: "false", "data-thumb": id });
+    if (thumbs.has(id)) img.src = JPEG + thumbs.get(id);
+    else if (!loading.has(id)) { if (!wanted.size) setTimeout(loadThumbs); wanted.add(id); }
+    return img;
+  }
+  async function loadThumbs() {
+    const ids = [...wanted]; wanted.clear();
+    ids.forEach(id => loading.add(id));
+    for (let i = 0; i < ids.length; i += 40) {
+      const part = ids.slice(i, i + 40), res = await rpc("todo_thumbs", { p_ids: part });
+      part.forEach(id => loading.delete(id));
+      if (!data) return;
+      for (const [id, b64] of Object.entries(res.thumbs || {})) {
+        thumbs.set(id, b64);
+        document.querySelectorAll(`img[data-thumb="${id}"]`).forEach(el => el.src = JPEG + b64);
+      }
+    }
+  }
+
+  // বোর্ডের যেকোনো জায়গায় ছবি ছাড়লে নতুন কাজ, কোনো কার্ডের ওপর ছাড়লে সেই কাজে যোগ হয়
+  const hasFiles = e => !dragId && e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const editable = t => data.me.admin || t.status === "list" || t.status === "high";
+  const cardUnder = e => {
+    const t = data?.tasks.find(x => x.id === e.target.closest?.(".card")?.dataset.id);
+    return t && editable(t) ? t : null;
+  };
+  function markDrop(e) {
+    const dialog = document.querySelector("dialog"), can = !!e && data?.images && (!dialog || !!dialog.addFiles);
+    document.querySelectorAll(".file-over").forEach(el => el.classList.remove("file-over"));
+    document.body.classList.toggle("file-drag", !!can && !dialog);
+    if (!can) return;
+    if (dialog) dialog.classList.add("file-over");
+    else if (cardUnder(e)) e.target.closest(".card").classList.add("file-over");
+  }
+  function takeFiles(list, e) {
+    const files = [...list].filter(f => f.type.startsWith("image/")), dialog = document.querySelector("dialog");
+    if (!data?.images || (dialog && !dialog.addFiles)) return;
+    if (!files.length) return toast(L.errors.bad_image);
+    if (dialog) dialog.addFiles(files); else taskDialog(e ? cardUnder(e) : null, false, files);
+  }
+  // লগইন পেজেও আটকাই, নইলে ছবি ছাড়লে ব্রাউজার সাইট ছেড়ে ছবিটা খুলে ফেলে
+  document.addEventListener("dragover", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = "copy"; markDrop(e);
+  });
+  document.addEventListener("dragleave", e => { if (!e.relatedTarget) markDrop(null); });
+  document.addEventListener("drop", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); markDrop(null); takeFiles(e.dataTransfer.files, e);
+  });
+  document.addEventListener("paste", e => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.some(f => f.type.startsWith("image/")) || e.clipboardData.types.includes("text/plain")) return;
+    e.preventDefault(); takeFiles(files);
+  });
 
   // ---------- install (PWA) ----------
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -214,6 +306,7 @@
     $app.replaceChildren(h("div", { class: me.admin ? "shell admin" : "shell" },
       me.admin && sidebar(),
       h("main", { class: "main" },
+        h("div", { class: "drop-hint", "aria-hidden": "true" }, h("span", {}, icon("image"), L.dropPage)),
         DEMO && h("div", { class: "demo-bar" }, L.demoBar),
         h("header", { class: "top" },
           !me.admin && logo(),
@@ -308,7 +401,7 @@
 
   function card(t, prev, i) {
     const { admin } = data.me, done = t.status === "done";
-    const canEdit = admin || t.status === "list" || t.status === "high";
+    const canEdit = editable(t);
     const today = isoDay();
     const late = t.due && !done && t.due < today;
     const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, style: `--i:${Math.min(i, 8)}`, draggable: admin ? "true" : null },
@@ -319,6 +412,9 @@
       h("div", { class: "body" },
         h("h3", {}, t.title),
         t.details && h("p", { class: "details" }, linkify(t.details)),
+        t.images?.length > 0 && h("div", { class: "shots n" + Math.min(t.images.length, 3) }, t.images.slice(0, 3).map((id, n) =>
+          h("button", { class: "shot", title: L.openImage, "aria-label": `${t.title}: ${L.openImage} ${num(n + 1)}`, onclick: () => lightbox(t, n) },
+            thumbImg(id), n === 2 && t.images.length > 3 && h("span", {}, "+" + num(t.images.length - 3))))),
         h("div", { class: "meta" },
           admin && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), ownerName(t.owner_id)),
           t.due && h("span", { class: "due" + (late ? " late" : "") }, icon("clock"),
@@ -345,7 +441,7 @@
     document.body.append(d); d.showModal();
     return d;
   }
-  function taskDialog(t = null, high = false) {
+  function taskDialog(t = null, high = false, files = []) {
     const admin = data.me.admin, early = !t || t.status === "list" || t.status === "high";
     const title = h("input", { id: "t-title", class: "t-title", required: true, maxlength: 200, autocomplete: "off", value: t?.title || "", placeholder: L.titlePh });
     const details = h("textarea", { id: "t-details", rows: 4, maxlength: 4000, placeholder: L.detailsPh, value: t?.details || "" });
@@ -372,12 +468,64 @@
       [data.me, ...data.clients].map(c => h("option", { value: c.id, selected: c.id === filter }, ownerName(c.id))));
     const save = h("button", { class: "btn primary" }, !t && icon("plus"), t ? L.save : L.add);
 
-    const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
-      e.preventDefault(); save.disabled = true;
-      const res = await act("todo_save", { p_id: t?.id || null, p_title: title.value, p_details: details.value,
-        p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null }, t ? L.saved : L.added);
-      save.disabled = false;
-      if (!res.error) d.close();
+    // সেভ চাপার আগে পর্যন্ত ছবি যোগ/বাদ শুধু ফর্মেই থাকে
+    let taskId = t?.id || null;
+    let shots = (t?.images || []).map(id => ({ id }));
+    const removed = [];
+    const grid = h("div", { class: "shots-edit" });
+    const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "t-files",
+      onchange: async () => { const files = [...picker.files]; picker.value = ""; await addFiles(files); } });
+    const drawShots = () => grid.replaceChildren(
+      ...shots.map(s => h("div", { class: "shot" }, s.id ? thumbImg(s.id) : h("img", { src: JPEG + s.thumb, alt: "", draggable: "false" }),
+        h("button", { type: "button", title: L.removeImage, "aria-label": L.removeImage, onclick: () => {
+          shots = shots.filter(x => x !== s); if (s.id) removed.push(s.id); drawShots();
+        } }, icon("close")))),
+      shots.length < MAX_IMAGES && h("button", { type: "button", class: "drop" + (shots.length ? " small" : ""), onclick: () => picker.click(), "aria-label": L.choose },
+        icon("image"), !shots.length && h("span", {}, L.dropHere, h("b", {}, L.choose))) || "");
+    async function addFiles(files) {
+      for (const f of files) {
+        if (shots.length >= MAX_IMAGES) { toast(L.errors.too_many_images); break; }
+        try {
+          const s = await shrink(f);
+          if (shots.length < MAX_IMAGES) shots.push(s);
+          drawShots();
+        } catch (e) { console.warn("image", e); toast(L.errors.bad_image); }
+      }
+    }
+    drawShots();
+
+    async function submit() {
+      const label = [...save.childNodes];
+      const step = async (fn, args) => {
+        version++;
+        const res = await rpc(fn, args);
+        if (res.error === "auth") signedOut(); else if (res.error) toast(message(res));
+        return res.error ? null : res;
+      };
+      save.disabled = true;
+      const ok = await (async () => {
+        const res = await step("todo_save", { p_id: taskId, p_title: title.value, p_details: details.value,
+          p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null });
+        if (!res) return false;
+        taskId = taskId || res.id;      // মাঝপথে ছবি আটকালে আবার চাপলে নতুন কাজ না খুলে এটাতেই যাবে
+        if (owner) owner.disabled = true;
+        while (removed.length) { if (!await step("todo_image_delete", { p_id: removed[0] })) return false; removed.shift(); }
+        const fresh = shots.filter(s => !s.id);
+        for (const [i, s] of fresh.entries()) {
+          save.replaceChildren(L.uploading(num(i + 1), num(fresh.length)));
+          const up = await step("todo_image_add", { p_task: taskId, p_data: s.data, p_thumb: s.thumb });
+          if (!up) return false;
+          thumbs.set(up.id, s.thumb); s.id = up.id;
+        }
+        return true;
+      })();
+      save.disabled = false; save.replaceChildren(...label);
+      if (!data) return;                // লগআউট হয়ে গেছে
+      if (ok) { d.close(); toast(t ? L.saved : L.added); }
+      await refresh();
+    }
+
+    const d = openDialog(h("form", { class: "task-form", onsubmit: e => { e.preventDefault(); submit();
     } },
       h("header", {},
         h("div", {}, h("h2", { id: "t-head" }, t ? L.editTask : L.newTask),
@@ -386,6 +534,7 @@
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
         h("div", { class: "field" }, h("label", { for: "t-details" }, L.details, optional()), details),
+        data.images && h("div", { class: "field" }, h("label", { for: "t-files" }, L.images, optional()), picker, grid),
         early && h("fieldset", { class: "field" }, h("legend", {}, L.priority),
           h("div", { class: "options" },
             option(radio("t-normal", !isHigh), "normal", "list", L.normal, L.normalSub),
@@ -401,7 +550,35 @@
         } }, L.del),
         h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
+    if (data.images) d.addFiles = addFiles;
     title.focus();
+    if (files.length) addFiles(files);
+  }
+  function lightbox(t, start) {
+    let at = start;
+    const img = h("img", { alt: t.title, draggable: "false" }), count = h("span", { class: "count" });
+    const show = async () => {
+      const id = t.images[at];
+      count.textContent = t.images.length > 1 ? `${num(at + 1)} / ${num(t.images.length)}` : "";
+      img.src = JPEG + (thumbs.get(id) || ""); img.classList.add("loading");
+      if (!full.has(id)) {
+        const res = await rpc("todo_image", { p_id: id });
+        if (res.error) { if (d.open) toast(message(res)); return; }
+        full.set(id, res.data);
+      }
+      if (t.images[at] === id) { img.src = JPEG + full.get(id); img.classList.remove("loading"); }
+    };
+    const go = n => { at = (at + n + t.images.length) % t.images.length; show(); };
+    const many = t.images.length > 1;
+    const d = openDialog(
+      h("header", {}, h("h2", {}, t.title), count,
+        h("button", { class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.close() }, icon("close"))),
+      h("div", { class: "stage", onclick: e => { if (e.target === e.currentTarget) d.close(); } }, img),
+      many && h("button", { class: "icon-btn nav prev", title: L.prev, "aria-label": L.prev, onclick: () => go(-1) }, icon("left")),
+      many && h("button", { class: "icon-btn nav next", title: L.next, "aria-label": L.next, onclick: () => go(1) }, icon("right")));
+    d.classList.add("lightbox");
+    d.addEventListener("keydown", e => { if (many && e.key === "ArrowLeft") go(-1); if (many && e.key === "ArrowRight") go(1); });
+    show();
   }
   function clientDialog(c) {
     const pin = h("input", { id: "c-pin", inputmode: "numeric", maxlength: 4, class: "pin", autocomplete: "off", required: true });

@@ -1,7 +1,8 @@
 -- ============================================================
 --  Supabase > SQL Editor এ পুরোটা পেস্ট করে নিচের ২টা জিনিস বদলে Run দিন।
 --  (বদলাবেন Supabase এর ভেতরে। এই ফাইলে আসল পাসওয়ার্ড লিখে GitHub এ দেবেন না!)
---  আবার Run দিলে ডাটা মুছবে না, শুধু অ্যাডমিন পাসওয়ার্ড আপডেট হবে।
+--  আবার Run দিলে ডাটা মুছবে না। অ্যাডমিন আগে থেকে থাকলে CHANGE-ME রেখেই Run দেওয়া যায়,
+--  তাতে পুরনো পাসওয়ার্ডই থাকবে। নতুন পাসওয়ার্ড লিখলে সেটা বসবে।
 -- ============================================================
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
@@ -33,12 +34,23 @@ create table if not exists public.todo_tasks (
   done_at timestamptz
 );
 create index if not exists todo_tasks_owner on public.todo_tasks(owner_id);
+-- ছবি ব্রাউজারে ছোট করে JPEG হিসেবে আসে; thumb হলো বোর্ডে দেখানোর ছোট কপি
+create table if not exists public.todo_images (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.todo_tasks(id) on delete cascade,
+  data bytea not null,
+  thumb bytea not null,
+  created_at timestamptz not null default clock_timestamp()
+);
+alter table public.todo_images alter column data set storage external;
+create index if not exists todo_images_task on public.todo_images(task_id);
 
 -- টেবিলে সরাসরি কারও ঢোকার অনুমতি নেই; সব কাজ নিচের ফাংশন দিয়ে হয়
 alter table public.todo_users enable row level security;
 alter table public.todo_sessions enable row level security;
 alter table public.todo_tasks enable row level security;
-revoke all on public.todo_users, public.todo_sessions, public.todo_tasks from public, anon, authenticated;
+alter table public.todo_images enable row level security;
+revoke all on public.todo_users, public.todo_sessions, public.todo_tasks, public.todo_images from public, anon, authenticated;
 
 -- ---------- ভেতরের helper ----------
 create or replace function public.todo_key(p text) returns text
@@ -119,6 +131,7 @@ declare me public.todo_users := public.todo_me(p_token);
 begin
   if me.id is null then return json_build_object('error','auth'); end if;
   return json_build_object(
+    'images', true,
     'me', json_build_object('id', me.id, 'name', me.name, 'admin', me.is_admin),
     'clients', case when me.is_admin then (
       select coalesce(json_agg(json_build_object('id', id, 'name', name,
@@ -127,7 +140,9 @@ begin
     'tasks', (
       select coalesce(json_agg(json_build_object('id', id, 'owner_id', owner_id, 'title', title,
                'details', details, 'due', due, 'status', status, 'created_at', created_at,
-               'done_at', done_at) order by position, created_at), '[]'::json)
+               'done_at', done_at, 'images', (
+                 select coalesce(json_agg(i.id order by i.created_at), '[]'::json)
+                 from public.todo_images i where i.task_id = todo_tasks.id)) order by position, created_at), '[]'::json)
       from public.todo_tasks where me.is_admin or owner_id = me.id));
 end $$;
 
@@ -157,7 +172,8 @@ begin
     end if;
     insert into public.todo_tasks(owner_id, title, details, due, status, position)
       values (own, btrim(p_title), btrim(coalesce(p_details,'')), p_due, st,
-        (select coalesce(max(position), 0) + 1 from public.todo_tasks where status = st));
+        (select coalesce(max(position), 0) + 1 from public.todo_tasks where status = st))
+      returning id into p_id;
   else
     select * into t from public.todo_tasks where id = p_id;
     if t.id is null or not (me.is_admin or (t.owner_id = me.id and t.status in ('list','high'))) then
@@ -170,7 +186,7 @@ begin
         (select coalesce(max(x.position), 0) + 1 from public.todo_tasks x where x.status = st) end
       where id = p_id;
   end if;
-  return json_build_object('ok', true);
+  return json_build_object('ok', true, 'id', p_id);
 end $$;
 
 -- p_before: যে কাজটার ঠিক আগে বসবে; null হলে কলামের শেষে
@@ -211,6 +227,80 @@ begin
   return json_build_object('ok', true);
 end $$;
 
+-- ---------- ছবি ----------
+create or replace function public.todo_image_add(p_token text, p_task uuid, p_data text, p_thumb text)
+returns json language plpgsql security definer set search_path = '' as $$
+declare
+  me public.todo_users := public.todo_me(p_token);
+  t public.todo_tasks;
+  d bytea;
+  th bytea;
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  if p_data is null or p_thumb is null or length(p_data) > 1700000 or length(p_thumb) > 90000 then
+    return json_build_object('error','bad_image');
+  end if;
+  begin
+    d := decode(p_data, 'base64'); th := decode(p_thumb, 'base64');
+  exception when others then return json_build_object('error','bad_image');
+  end;
+  -- শুধু JPEG
+  if substring(d from 1 for 3) <> '\xffd8ff'::bytea or substring(th from 1 for 3) <> '\xffd8ff'::bytea then
+    return json_build_object('error','bad_image');
+  end if;
+  perform pg_advisory_xact_lock(748202);
+  select * into t from public.todo_tasks where id = p_task;
+  if t.id is null or not (me.is_admin or (t.owner_id = me.id and t.status in ('list','high'))) then
+    return json_build_object('error','not_allowed');
+  end if;
+  if (select count(*) from public.todo_images where task_id = p_task) >= 6 then
+    return json_build_object('error','too_many_images');
+  end if;
+  -- ফ্রি ডাটাবেস ৫০০ MB: মোট ৩৫০ MB আর প্রতি ক্লায়েন্ট ৬০ MB পর্যন্ত
+  if (select coalesce(sum(octet_length(data)), 0) from public.todo_images) > 350000000
+     or (not me.is_admin and (select coalesce(sum(octet_length(i.data)), 0) from public.todo_images i
+         join public.todo_tasks x on x.id = i.task_id where x.owner_id = me.id) > 60000000) then
+    return json_build_object('error','images_full');
+  end if;
+  insert into public.todo_images(task_id, data, thumb) values (p_task, d, th) returning id into p_task;
+  return json_build_object('ok', true, 'id', p_task);
+end $$;
+
+create or replace function public.todo_image_delete(p_token text, p_id uuid)
+returns json language plpgsql security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  delete from public.todo_images i using public.todo_tasks t where i.id = p_id and t.id = i.task_id
+    and (me.is_admin or (t.owner_id = me.id and t.status in ('list','high')));
+  if not found then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.todo_image(p_token text, p_id uuid)
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare
+  me public.todo_users := public.todo_me(p_token);
+  d bytea;
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  select i.data into d from public.todo_images i join public.todo_tasks t on t.id = i.task_id
+    where i.id = p_id and (me.is_admin or t.owner_id = me.id);
+  if d is null then return json_build_object('error','not_allowed'); end if;
+  return json_build_object('data', replace(encode(d, 'base64'), chr(10), ''));
+end $$;
+
+create or replace function public.todo_thumbs(p_token text, p_ids uuid[])
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare me public.todo_users := public.todo_me(p_token);
+begin
+  if me.id is null then return json_build_object('error','auth'); end if;
+  return json_build_object('thumbs', (
+    select coalesce(json_object_agg(i.id, replace(encode(i.thumb, 'base64'), chr(10), '')), '{}'::json)
+    from public.todo_images i join public.todo_tasks t on t.id = i.task_id
+    where i.id = any(p_ids[1:60]) and (me.is_admin or t.owner_id = me.id)));
+end $$;
+
 -- p_pin দিলে নতুন PIN সেট হয় ও লক খোলে; p_delete = true হলে ক্লায়েন্ট ও তার সব কাজ মুছে যায়
 create or replace function public.todo_client(p_token text, p_id uuid, p_pin text default null, p_delete boolean default false)
 returns json language plpgsql security definer set search_path = '' as $$
@@ -236,6 +326,8 @@ grant usage on schema public to anon;
 grant execute on function
   public.todo_login(text,text,boolean), public.todo_logout(text), public.todo_board(text),
   public.todo_save(text,uuid,text,text,date,boolean,uuid), public.todo_move(text,uuid,text,uuid),
+  public.todo_image_add(text,uuid,text,text), public.todo_image_delete(text,uuid),
+  public.todo_image(text,uuid), public.todo_thumbs(text,uuid[]),
   public.todo_delete(text,uuid), public.todo_client(text,uuid,text,boolean)
   to anon;
 
@@ -247,6 +339,9 @@ declare
   admin_name     text := 'admin';               -- আপনার নাম
   admin_password text := 'CHANGE-ME';           -- কমপক্ষে ১০ অক্ষরের পাসওয়ার্ড
 begin
+  if admin_password = 'CHANGE-ME' and exists (select 1 from public.todo_users where is_admin) then
+    return;   -- আগের অ্যাডমিন যেমন আছে থাক
+  end if;
   if admin_password = 'CHANGE-ME' or length(admin_password) not between 10 and 72 then
     raise exception 'admin_password বদলান: ১০ অক্ষর বা তার বেশি দিন, তারপর আবার Run দিন';
   end if;
