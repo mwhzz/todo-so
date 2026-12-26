@@ -337,7 +337,11 @@ button.who:hover { background: var(--well); }
 /* না-পড়া মেসেজ */
 /* কাজের সময়ের নোট */
 .hours { display: flex; align-items: flex-start; gap: 9px; margin: 0 24px 12px; padding: 10px 14px; border: 1px solid #ecd59f; border-radius: 8px; background: #fdf5e0; color: #5c3f05; }
-.hours .icon { margin-top: 3px; }
+.hours > .icon { margin-top: 3px; }
+.hours > span { flex: 1; min-width: 0; }
+.hours .icon-btn { margin: -3px -6px -3px 0; color: inherit; }
+.hours .icon-btn:hover { background: rgb(20 24 22 / .08); }
+.hours.over { border-color: #ecbdb3; background: #fbeeea; color: #8f2716; }
 .hours b { font-weight: 600; }
 .inbox { margin: 0 24px 12px; border: 1px solid #cfe3d7; border-radius: 8px; overflow: hidden; background: var(--tint); }
 .mail { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 12px; text-align: left; transition: background .12s; }

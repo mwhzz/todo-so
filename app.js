@@ -546,6 +546,44 @@
     return status === "done" ? list.sort((a, b) => (b.done_at || "").localeCompare(a.done_at || "")) : list;
   }
 
+  // ---------- অ্যাডমিনের কাজের সময় ----------
+  // ঢাকার ফজর (সূর্য ১৮° নিচে) আর মাগরিব (সূর্যাস্ত), দিনের কত ঘণ্টায়। day: ঢাকার তারিখ, 1970 থেকে কত দিন
+  function sunTimes(day) {
+    const LAT = 23.81, LNG = 90.41, R = Math.PI / 180, sin = x => Math.sin(x * R), cos = x => Math.cos(x * R);
+    const d = day - 10957, g = 357.529 + .98560028 * d, q = 280.459 + .98564736 * d, l = q + 1.915 * sin(g) + .02 * sin(2 * g);
+    const dec = Math.asin(sin(23.439) * sin(l)) / R, ra = Math.atan2(cos(23.439) * sin(l), cos(l)) / R;
+    const noon = 18 - LNG / 15 - ((q - ra + 180) % 360 - 180) / 15;
+    const arc = a => Math.acos((-sin(a) - sin(LAT) * sin(dec)) / (cos(LAT) * cos(dec))) / R / 15;
+    return { fajr: noon - arc(18), maghrib: noon + arc(.833) };
+  }
+  const PRAY = .5;                         // ফজরের ওয়াক্ত শুরুর কতক্ষণ (ঘণ্টা) পর নামাজ শেষ ধরা হবে
+  function hoursNow() {
+    const t = Date.now() / 36e5 + 6, day = Math.floor(t / 24), hour = t - day * 24, { fajr, maghrib } = sunTimes(day);
+    const state = hour < fajr + PRAY ? "early" : hour < maghrib ? "open" : "over";
+    return { state, key: day + state };
+  }
+  // লুকালে সময়ের অবস্থা না বদলানো পর্যন্ত লুকানো থাকে
+  const HOURS_KEY = "todo-hours-hidden";
+  function hoursNote() {
+    const text = h("span", {}), box = h("div", { class: "hours", role: "status" }, icon("clock"), text,
+      h("button", { type: "button", class: "icon-btn small", title: L.hoursHide, "aria-label": L.hoursHide,
+        onclick: () => { localStorage.setItem(HOURS_KEY, hoursNow().key); draw(); } }, icon("close")));
+    let shown;
+    const draw = () => {
+      const { state, key } = hoursNow();
+      box.hidden = localStorage.getItem(HOURS_KEY) === key;
+      if (shown === key) return;
+      shown = key;
+      box.classList.toggle("over", state !== "open");
+      text.replaceChildren(h("b", {}, L.hoursTitle[state]), " ", L.hours[state]);
+    };
+    draw();
+    drawHours = draw;
+    return box;
+  }
+  let drawHours = () => {};
+  setInterval(() => drawHours(), 30000);
+
   function render() {
     const { me } = data;
     const scroll = document.querySelector(".board")?.scrollLeft || 0;
@@ -576,7 +614,7 @@
               onclick: () => markSeen(data.tasks.map(t => t.id), true) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
         // সাইটের মালিকের নিজের কাজের সময়, তাই শুধু মূল workspace এ
-        data.space?.home !== false && h("p", { class: "hours" }, icon("clock"), h("span", {}, h("b", {}, L.hoursTitle), " ", L.hours)),
+        data.space?.home !== false && hoursNote(),
         h("section", { class: "inbox", hidden: true, "aria-label": L.inbox, "aria-live": "polite" }),
         pushBanner(), starter(), companyBar(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
