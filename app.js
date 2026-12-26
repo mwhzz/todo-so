@@ -3,7 +3,16 @@
   const { APP_NAME, SUPABASE_URL, SUPABASE_KEY } = window.CONFIG;
   const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
   const DRAFT = "todo-draft-";             // না পাঠানো কমেন্ট, এই ডিভাইসেই থাকে
-  const TOKEN = DEMO ? "todo-demo-token" : "todo-token";
+  // কোন কোম্পানির workspace: লিংকের ?w=, সেটা না থাকলে এই ডিভাইসে শেষ যেটা খোলা হয়েছে। "" মানে মূল workspace
+  const SPACE_KEY = DEMO ? "todo-demo-space" : "todo-space";
+  const slugOf = s => { s = (s || "").trim().toLowerCase(); return s === "main" ? "" : s; };
+  const SPACE = slugOf(new URLSearchParams(location.search).get("w") ?? localStorage.getItem(SPACE_KEY));
+  const tokenKey = slug => (DEMO ? "todo-demo-token" : "todo-token") + (slug ? "-" + slug : "");
+  const TOKEN = tokenKey(SPACE);
+  const linkOf = slug => location.origin + location.pathname + (slug ? "?w=" + slug : "");
+  const remember = slug => slug ? localStorage.setItem(SPACE_KEY, slug) : localStorage.removeItem(SPACE_KEY);
+  // হোম স্ক্রিনের অ্যাপ ?w= ছাড়াই খোলে, তাই মনে রাখি
+  if (SPACE && !localStorage.getItem(tokenKey(""))) remember(SPACE);
   const COLUMNS = ["list", "high", "doing", "done"];
   let lang = localStorage.getItem("todo-lang") === "bn" ? "bn" : "en";
   let L = window.STRINGS[lang];
@@ -30,7 +39,7 @@
       else if (k === "value") el.value = v;
       else el.setAttribute(k, v === true ? "" : v);
     }
-    el.append(...kids.flat().filter(k => k != null && k !== false));
+    el.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
     return el;
   }
   const PATHS = {
@@ -46,6 +55,10 @@
     download: "M12 4v11M7 11l5 5 5-5M5 20h14",
     close: "M6 6l12 12M18 6L6 18", flag: "M6 21V4h11l-2 4 2 4H6", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4",
+    gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 100 4 2 2 0 000-4zM9 15a2 2 0 100 4 2 2 0 000-4z",
+    building: "M5 20V5h9v15M14 10h5v10M3 20h18M8 9h3M8 13h3",
+    box: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", file: "M7 3h7l4 4v14H7zM14 3v4h4",
+    copy: "M9 9h10v11H9zM15 9V4H5v11h4",
   };
   function icon(name) {
     const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -94,11 +107,15 @@
     return { btn, clean: () => el.value.split("\n").filter(l => !emptyItem.test(l)).join("\n").trim() };
   }
   // একটা কাজের লাইন আর তার পাশ দিয়ে ওঠা টিক, মিলে "T"। একই আঁকা icons/ আর favicon এও আছে
-  function logo() {
+  // নিজের লোগো দিলে সেটা, না দিলে অন্য কোম্পানির নামের প্রথম অক্ষর
+  function logo(sp = data?.space) {
+    const own = sp && (sp.logo || sp.logo_id || !sp.home);
+    if (own) return h("div", { class: "logo" }, h("span", { class: "co-logo " + (sp.logo || sp.logo_id ? "" : colorOf(sp.name)), "aria-hidden": "true" },
+      sp.logo ? h("img", { src: JPEG + sp.logo, alt: "" }) : sp.logo_id ? thumbImg(sp.logo_id) : [...sp.name][0]), h("span", { class: "logo-name" }, sp.name));
     const line = icon("logoLine"), tick = line.firstChild.cloneNode();
     tick.setAttribute("d", PATHS.logoTick); line.append(tick);
     line.setAttribute("viewBox", "0 0 32 32");
-    return h("div", { class: "logo" }, h("span", { class: "mark" }, line), APP_NAME);
+    return h("div", { class: "logo" }, h("span", { class: "mark" }, line), h("span", { class: "logo-name" }, sp?.name || APP_NAME));
   }
   const colorOf = id => "h" + [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
   const photoOf = id => (id === data.me.id ? data.me : data.clients.find(c => c.id === id))?.photo_id;
@@ -110,10 +127,11 @@
     const hide = () => { $toast.className = ""; toast.action = false; if (top && $toast.matches(":popover-open")) $toast.hidePopover(); };
     clearTimeout(toast.t); hide();
     if (top) { $toast.popover = "manual"; $toast.showPopover(); }
-    $toast.replaceChildren(h("span", {}, msg), action ? h("button", { type: "button", onclick: () => { hide(); action.run(); } }, action.label) : "");
+    $toast.replaceChildren(h("span", {}, msg), ...[action].flat().filter(Boolean).map(a => h("button", { type: "button", onclick: () => { hide(); a.run(); } }, a.label)));
     $toast.className = "show"; toast.action = !!action;
     toast.t = setTimeout(hide, action ? 7000 : 4000);
   }
+  const appName = () => data?.space?.name || space?.name || APP_NAME;
   function message(res) {
     return res.error === "locked"
       ? L.locked(num(res.minutes))
@@ -122,7 +140,7 @@
 
   // ---------- server ----------
   async function rpc(fn, args = {}) {
-    const body = fn === "todo_login" ? args : { p_token: localStorage.getItem(TOKEN) || "", ...args };
+    const body = ["todo_login", "todo_space", "todo_space_new"].includes(fn) ? args : { p_token: localStorage.getItem(TOKEN) || "", ...args };
     if (DEMO) return window.demoRpc(fn, body);
     try {
       const headers = { "Content-Type": "application/json", apikey: SUPABASE_KEY };
@@ -172,7 +190,7 @@
     Object.keys(localStorage).filter(k => k.startsWith(DRAFT)).forEach(k => localStorage.removeItem(k));
     thumbs.clear(); full.clear(); wanted.clear(); loading.clear(); markDrop(null);
     data = null; seen = null; mine.clear(); entered = false; snapshot = ""; filter = null; company = null; query = ""; allDone = inboxAll = false;
-    document.title = APP_NAME; navigator.clearAppBadge?.().catch(() => {});
+    document.title = appName(); navigator.clearAppBadge?.().catch(() => {});
     document.querySelectorAll("dialog").forEach(d => d.remove());
     showLogin();
   }
@@ -257,7 +275,9 @@
 
   // বোর্ডের যেকোনো জায়গায় ছবি ছাড়লে নতুন কাজ, কোনো কার্ডের ওপর ছাড়লে সেই কাজে যোগ হয়
   const hasFiles = e => !dragId && e.dataTransfer && [...e.dataTransfer.types].includes("Files");
-  const editable = t => data.me.admin || t.status === "list" || t.status === "high";
+  // setup.sql এর todo_can_edit আর todo_can_run এর একই নিয়ম
+  const editable = t => data.me.admin || (t.owner_id === data.me.id && (data.me.worker || t.status === "list" || t.status === "high"));
+  const canRun = t => data.me.admin || (!!data.me.worker && t.assignee_id === data.me.id);
   const cardUnder = e => {
     const t = data?.tasks.find(x => x.id === e.target.closest?.(".card")?.dataset.id);
     return t && (editable(t) || data.comments) ? t : null;
@@ -272,7 +292,7 @@
     else if (cardUnder(e)) e.target.closest(".card").classList.add("file-over");
   }
   function takeFiles(list, e) {
-    const files = [...list].filter(f => f.type.startsWith("image/")), dialog = topDialog();
+    const dialog = topDialog(), files = [...list].filter(f => dialog?.anyFile || f.type.startsWith("image/"));
     if (!data?.images || (dialog && !dialog.addFiles)) return;
     if (!files.length) return toast(L.errors.bad_image);
     if (dialog) return dialog.addFiles(files);
@@ -311,7 +331,7 @@
       } }, icon("download"), !compact && L.install);
   }
   function iosDialog(why) {
-    const d = openDialog(h("h2", {}, L.iosTitle), why && h("p", { class: "ios-why" }, why), h("ol", { class: "steps" }, L.iosSteps.map(s => h("li", {}, s))),
+    const d = openDialog(h("h2", {}, L.iosTitle), why && h("p", { class: "ios-why" }, why), h("ol", { class: "steps" }, [...L.iosSteps, SPACE && L.iosSpace(SPACE)].filter(Boolean).map(s => h("li", {}, s))),
       h("div", { class: "actions" }, h("button", { class: "btn primary", onclick: () => d.close() }, L.close)));
   }
   addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; syncInstall(); });
@@ -324,8 +344,9 @@
   const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && location.protocol.startsWith("http");
   const pushFlag = () => "todo-push-" + data.me.id;
   const pushIsOn = () => !!data.push && canPush && Notification.permission === "granted" && localStorage.getItem(pushFlag()) === "on";
-  // ক্লায়েন্ট চালু করতে পারে অ্যাডমিন একবার চালু করার পর
-  const pushOffered = () => !!data.push && (data.me.admin || !!data.push.key) && (canPush || (ios && !standalone));
+  // key সবার জন্য একটাই, মূল workspace এর অ্যাডমিন একবার চালু করলে বাকি সবাই পারে
+  const pushOwner = () => data.me.root ?? data.me.admin;
+  const pushOffered = () => !!data.push && (pushOwner() || !!data.push.key) && (canPush || (ios && !standalone));
   const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
   async function subscribe(key) {
@@ -341,7 +362,7 @@
     if (res.error) throw new Error(res.error);
   }
   async function pushKey() {
-    if (!data.me.admin) return data.push.key;
+    if (!pushOwner()) return data.push.key;
     // মাঝখানে key আগে থেকে থাকলে সার্ভার পুরনোটাই ফেরত দেয়
     const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
     const res = await rpc("todo_push_setup", { p_url: NOTIFY, p_apikey: SUPABASE_KEY, p_subject: location.origin,
@@ -372,7 +393,7 @@
   function pushBanner() {
     if (!pushOffered() || localStorage.getItem(pushFlag()) || (canPush && Notification.permission === "denied")) return false;
     const on = h("button", { class: "btn", onclick: async () => { on.disabled = true; await pushOn(); on.disabled = false; } }, L.turnOn);
-    return h("div", { class: "ask" }, icon("bell"), h("p", {}, data.me.admin ? L.pushAskAdmin : L.pushAsk), h("div", {}, on,
+    return h("div", { class: "ask" }, icon("bell"), h("p", {}, data.me.admin ? L.pushAskAdmin : data.me.worker ? L.pushAskTeam : L.pushAsk), h("div", {}, on,
       h("button", { class: "icon-btn", title: L.notNow, "aria-label": L.notNow, onclick: () => { localStorage.setItem(pushFlag(), "no"); render(); } }, icon("close"))));
   }
 
@@ -388,13 +409,83 @@
     detailDialog(id);
   }
   navigator.serviceWorker?.addEventListener("message", e => {
+    if (e.data?.type === "open" && slugOf(e.data.space) !== SPACE)
+      return location.assign("?w=" + slugOf(e.data.space) + "#task=" + e.data.task);
     if (!data || dragId) return;
     if (e.data?.type === "open") { pending = e.data.task; refresh(true); }
     if (e.data?.type === "refresh") { if (topDialog()) topDialog().reload?.(); else refresh(true); }
   });
 
   // ---------- login ----------
+  let space = null;                       // লগইন পেজে দেখানোর নাম-লোগো; পুরনো setup.sql হলে {}
+  const loadSpace = async () => {
+    const res = await rpc("todo_space", SPACE ? { p_slug: SPACE } : {});
+    if (res.error === "network") return {};
+    return space = res.error === "server" ? {} : res;
+  };
+  const linkRow = (...links) => h("div", { class: "login-links" }, links);
+  const textLink = (label, onclick) => h("button", { type: "button", class: "link", onclick }, label);
+  function hero(title, redraw, brand = logo(space?.name ? space : null)) {
+    return h("section", { class: "hero" },
+      h("div", { class: "login-head" }, brand, langButton(redraw)),
+      h("h1", {}, title),
+      h("ol", { class: "stages" }, COLUMNS.map(k => h("li", { class: k }, L.cols[k], h("small", {}, L.stages[k])))));
+  }
+  function noSpace() {
+    const res = space;
+    $app.replaceChildren(h("main", { class: "login" }, hero(L.errors[res.error], noSpace, logo(null)),
+      h("div", { class: "login-box" }, h("p", {}, res.error === "paused" ? L.pausedHelp : L.noSpaceHelp(SPACE)),
+        h("button", { class: "btn primary", onclick: spaceDialog }, L.otherSpace),
+        res.signup && textLink(L.makeSpace, showSignup),
+        textLink(L.goHome, () => { remember(""); location.assign("?w="); }))));
+  }
+  // লিংক বা শুধু কোড, দুটোই নেয়
+  function spaceDialog() {
+    const code = h("input", { id: "w-code", required: true, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "acme" });
+    const d = openDialog(h("form", { onsubmit: e => {
+      e.preventDefault();
+      const v = code.value.trim(), at = /[?&]w=([^&#\s]*)/.exec(v);
+      const slug = slugOf(at ? at[1] : v.includes("/") ? "" : v);
+      remember(slug); location.assign("?w=" + encodeURIComponent(slug));
+    } }, h("h2", {}, L.otherSpace), h("label", { for: "w-code" }, L.spaceCode), code,
+      h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel), h("button", { class: "btn primary" }, L.open))));
+  }
+  function showSignup(old) {
+    const input = (id, props) => h("input", { id, required: true, autocomplete: "off", value: old?.[id] || "", ...props });
+    const name = input("s-name", { maxlength: 60, placeholder: L.spacePh }), slug = input("s-slug", { maxlength: 30, autocapitalize: "none", spellcheck: "false", placeholder: "acme" });
+    const admin = input("s-admin", { maxlength: 40, autocomplete: "username" }), pass = input("s-pass", { type: "password", maxlength: 72, minlength: 10, autocomplete: "new-password" });
+    const error = h("p", { class: "error", role: "alert" }), submit = h("button", { class: "btn primary" }, L.createSpace), link = h("small", { class: "muted" });
+    const tidy = v => v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 30);
+    let typed = !!slug.value;             // লিংকটা নিজে না লিখলে নাম থেকে বানাই
+    const sync = () => link.textContent = linkOf(slug.value.replace(/-+$/, "") || "…").replace(/^https?:\/\//, "");
+    name.addEventListener("input", () => { if (!typed) { slug.value = tidy(name.value).replace(/-+$/, ""); sync(); } });
+    slug.addEventListener("input", () => { slug.value = tidy(slug.value); typed = !!slug.value; sync(); });
+    const now = () => ({ "s-name": name.value, "s-slug": slug.value, "s-admin": admin.value, "s-pass": pass.value });
+    sync();
+    $app.replaceChildren(h("main", { class: "login" }, hero(L.signupTitle, () => showSignup(now()), logo(null)),
+      h("form", { class: "login-box", onsubmit: async e => {
+        e.preventDefault(); error.textContent = ""; submit.disabled = true;
+        const res = await rpc("todo_space_new", { p_name: name.value, p_slug: slug.value.replace(/-+$/, ""), p_admin: admin.value, p_password: pass.value });
+        submit.disabled = false;
+        if (res.error) { error.textContent = message(res); return; }
+        localStorage.setItem(tokenKey(res.slug), res.token); remember(res.slug); location.assign("?w=" + res.slug);
+      } },
+        h("label", { for: "s-name" }, L.spaceName), name,
+        h("label", { for: "s-slug" }, L.spaceLink), slug, link,
+        h("label", { for: "s-admin" }, L.yourName), admin,
+        h("label", { for: "s-pass" }, L.newPassword.replace(/^New p/, "P")), pass,
+        error, submit, h("p", { class: "hint" }, L.signupHint), textLink(L.haveSpace, () => space?.error ? noSpace() : showLogin()))));
+    name.focus();
+  }
   function showLogin(admin = false, name = "") {
+    if (space?.error) return noSpace();
+    if (!space) loadSpace().then(got => {
+      if (data || !got.name && !got.error || !document.querySelector("#pin")) return;
+      if (got.error) return noSpace();
+      const n = document.querySelector("#name"), p = document.querySelector("#pin"), pin = p.value, onPin = document.activeElement === p;
+      showLogin(p.maxLength > 4, n.value);          // লেখা আর কার্সর যেখানে ছিল সেখানেই থাকে
+      const next = document.querySelector("#pin"); next.value = pin; if (onPin) next.focus();
+    });
     const error = h("p", { class: "error", role: "alert" });
     const nameIn = h("input", { id: "name", autocomplete: "username", required: true, maxlength: 40, value: name });
     const pinIn = h("input", admin
@@ -408,9 +499,9 @@
       error.textContent = ""; fresh.hidden = true;
       if (!admin && !/^\d{3,4}$/.test(pin)) { error.textContent = L.errors.bad_pin; pinIn.focus(); return; }
       submit.disabled = true;
-      const res = await rpc("todo_login", { p_name: nameIn.value, p_pin: pin, p_create: create });
+      const res = await rpc("todo_login", { p_name: nameIn.value, p_pin: pin, p_create: create, ...(SPACE && { p_space: SPACE }) });
       submit.disabled = false;
-      if (res.token) { localStorage.setItem(TOKEN, res.token); return refresh(); }
+      if (res.token) { localStorage.setItem(TOKEN, res.token); remember(SPACE); return refresh(); }
       if (res.error === "no_user" && !admin) {
         fresh.replaceChildren(
           h("p", {}, L.noUser(nameIn.value.trim())),
@@ -418,23 +509,21 @@
         fresh.hidden = false;
         return;
       }
-      error.textContent = res.error === "no_user" || (admin && res.error === "wrong_pin")
+      error.textContent = res.error === "no_user" || (admin && res.error === "join_closed") || (admin && res.error === "wrong_pin")
         ? L.badLogin : message(res);
     }
     $app.replaceChildren(h("main", { class: "login" },
-      h("section", { class: "hero" },
-        h("div", { class: "login-head" }, logo(), langButton(() => showLogin(admin, nameIn.value))),
-        h("h1", {}, admin ? L.adminTitle : L.clientTitle),
-        h("ol", { class: "stages" }, COLUMNS.map(k => h("li", { class: k }, L.cols[k], h("small", {}, L.stages[k]))))),
+      hero(admin ? L.adminTitle : L.clientTitle, () => showLogin(admin, nameIn.value)),
       h("form", { class: "login-box", onsubmit: e => { e.preventDefault(); login(false); } },
         h("label", { for: "name" }, L.name), nameIn,
         h("label", { for: "pin" }, admin ? L.password : L.pin), pinIn,
         error, submit, fresh,
-        !admin && h("p", { class: "hint" }, L.firstTime),
+        !admin && h("p", { class: "hint" }, space?.join === false ? L.closedHint : L.firstTime),
         DEMO && h("p", { class: "demo-note" }, admin
           ? L.demoAdmin : L.demoClient),
-        h("button", { type: "button", class: "link", onclick: () => showLogin(!admin, nameIn.value) },
-          admin ? L.asClient : L.asAdmin),
+        linkRow(textLink(admin ? L.asClient : L.asAdmin, () => showLogin(!admin, nameIn.value)),
+          space?.name && textLink(L.otherSpace, spaceDialog)),
+        space?.signup && h("div", { class: "own-space" }, h("p", {}, L.ownSpace), h("button", { type: "button", class: "btn", onclick: () => showSignup() }, L.makeSpace)),
         installButton())));
     nameIn.focus();
   }
@@ -442,14 +531,18 @@
   // ---------- board ----------
   // এখন বোর্ডে যা দেখানো হচ্ছে: বাছাই করা ক্লায়েন্ট, আর তার বাছাই করা কোম্পানি
   const companyOf = id => data.companies?.find(c => c.id === id);
-  const scopeOwner = () => data.me.admin ? filter : data.me.id;
-  const inScope = t => (!filter || t.owner_id === filter) && (!company || (company === "none" ? !t.company_id : t.company_id === company));
-  const openCount = id => data.tasks.filter(t => t.status !== "done" && (!id || t.owner_id === id)).length;
+  const team = () => data.clients.filter(c => c.worker);
+  const isWorker = id => !!data.clients.find(c => c.id === id)?.worker;
+  const belongs = (t, id) => !id || t.owner_id === id || t.assignee_id === id;
+  // কোম্পানির সারি শুধু একজন ক্লায়েন্টের বোর্ডে মানায়; টিমের কাজে নানা জনের কোম্পানি থাকে
+  const scopeOwner = () => data.me.admin ? (isWorker(filter) ? null : filter) : data.me.worker ? null : data.me.id;
+  const inScope = t => belongs(t, filter) && (!company || (company === "none" ? !t.company_id : t.company_id === company));
+  const openCount = id => data.tasks.filter(t => t.status !== "done" && belongs(t, id)).length;
   const ownerName = id => id === data.me.id ? L.mine : (data.clients.find(c => c.id === id) || {}).name || "";
   function visible(status) {
     const q = query.trim().toLowerCase();
     const list = data.tasks.filter(t => t.status === status && inScope(t) &&
-      (!q || `${t.title} ${t.details} ${ownerName(t.owner_id)} ${companyOf(t.company_id)?.name || ""} ${(t.subs || []).map(s => s.title).join(" ")}`.toLowerCase().includes(q)));
+      (!q || `${t.title} ${t.details} ${ownerName(t.owner_id)} ${t.assignee_id ? ownerName(t.assignee_id) : ""} ${companyOf(t.company_id)?.name || ""} ${(t.subs || []).map(s => s.title).join(" ")}`.toLowerCase().includes(q)));
     return status === "done" ? list.sort((a, b) => (b.done_at || "").localeCompare(a.done_at || "")) : list;
   }
 
@@ -483,7 +576,7 @@
               onclick: () => markSeen(data.tasks.map(t => t.id), true) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
         h("section", { class: "inbox", hidden: true, "aria-label": L.inbox, "aria-live": "polite" }),
-        pushBanner(), companyBar(),
+        pushBanner(), starter(), companyBar(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
         h("div", { class: "board", onscroll: activeTab }))));
     renderBoard();
@@ -495,6 +588,25 @@
   }
 
   // ---------- কোম্পানি ----------
+  // লোগো বাছার ঘর। value: null = যেমন আছে, "" = বাদ, নইলে নতুন ছবি
+  function logoPicker(id, current) {
+    const picker = h("input", { type: "file", id, accept: "image/*", hidden: true, onchange: () => { const f = [...picker.files]; picker.value = ""; me.addFiles(f); } });
+    const box = h("div", { class: "logo-edit" });
+    const draw = () => {
+      const { value } = me, has = value || (value === null && current);
+      box.replaceChildren(h("button", { type: "button", class: has ? "co-logo" : "drop small", "aria-label": L.chooseLogo, onclick: () => picker.click() },
+          value ? h("img", { src: JPEG + value, alt: "", draggable: "false" }) : has ? thumbImg(current) : icon("image")),
+        h("button", { type: "button", class: "btn", onclick: () => picker.click() }, L.chooseLogo),
+        has ? h("button", { type: "button", class: "icon-btn", title: L.removeLogo, "aria-label": L.removeLogo, onclick: () => { me.value = ""; draw(); } }, icon("close")) : "");
+    };
+    const me = { value: null, field: h("div", { class: "field" }, h("label", { for: id }, L.logo, h("small", {}, L.optional)), picker, box),
+      addFiles: async files => {
+        if (!files[0]) return;
+        try { me.value = await shrinkSquare(files[0]); draw(); } catch (e) { console.warn("logo", e); toast(L.errors.bad_image); }
+      } };
+    draw();
+    return me;
+  }
   const companyLogo = c => h("span", { class: "co-logo " + (c.logo_id ? "" : colorOf(c.id)), "aria-hidden": "true" },
     c.logo_id ? thumbImg(c.logo_id) : [...c.name][0]);
   function companyBar() {
@@ -516,26 +628,13 @@
         h("button", { class: "icon-btn", title: L.editCompany, "aria-label": L.editCompany, onclick: () => companyDialog(now) }, icon("edit"))));
   }
   function companyDialog(c, own) {
-    let logo = null;                      // null = যেমন আছে, "" = বাদ, নইলে নতুন ছবি
+    const logo = logoPicker("co-file", c?.logo_id);
     const name = h("input", { id: "co-name", required: true, maxlength: 60, autocomplete: "off", value: c?.name || "", placeholder: L.companyPh });
     const about = h("textarea", { id: "co-about", rows: 4, maxlength: 2000, value: c?.about || "", placeholder: L.aboutPh });
-    const picker = h("input", { type: "file", id: "co-file", accept: "image/*", hidden: true, onchange: () => { const f = [...picker.files]; picker.value = ""; addFiles(f); } });
-    const box = h("div", { class: "logo-edit" });
-    const draw = () => {
-      const has = logo || (logo === null && c?.logo_id);
-      box.replaceChildren(h("button", { type: "button", class: has ? "co-logo" : "drop small", "aria-label": L.chooseLogo, onclick: () => picker.click() },
-          logo ? h("img", { src: JPEG + logo, alt: "", draggable: "false" }) : has ? thumbImg(c.logo_id) : icon("image")),
-        h("button", { type: "button", class: "btn", onclick: () => picker.click() }, L.chooseLogo),
-        has ? h("button", { type: "button", class: "icon-btn", title: L.removeLogo, "aria-label": L.removeLogo, onclick: () => { logo = ""; draw(); } }, icon("close")) : "");
-    };
-    async function addFiles(files) {
-      if (!files[0]) return;
-      try { logo = await shrinkSquare(files[0]); draw(); } catch (e) { console.warn("logo", e); toast(L.errors.bad_image); }
-    }
     const save = h("button", { class: "btn primary" }, c ? L.save : L.addCompany);
     const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
       e.preventDefault(); save.disabled = true;
-      const res = await rpc("todo_company_save", { p_id: c?.id || null, p_name: name.value, p_about: about.value, p_logo: logo, p_owner: own || null });
+      const res = await rpc("todo_company_save", { p_id: c?.id || null, p_name: name.value, p_about: about.value, p_logo: logo.value, p_owner: own || null });
       save.disabled = false;
       if (res.error === "auth") return signedOut();
       if (res.error) return toast(message(res));
@@ -546,7 +645,7 @@
         h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "co-name" }, L.companyName), name),
-        h("div", { class: "field" }, h("label", { for: "co-file" }, L.logo, h("small", {}, L.optional)), picker, box),
+        logo.field,
         h("div", { class: "field" }, h("label", { for: "co-about" }, L.about, h("small", {}, L.optional)), about)),
       h("footer", { class: "actions" },
         c && h("button", { type: "button", class: "btn danger", onclick: async () => {
@@ -556,9 +655,9 @@
         } }, L.delCompany),
         h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "co-head");
-    const state = () => JSON.stringify([name.value.trim(), about.value.trim(), logo]), clean = state();
+    const state = () => JSON.stringify([name.value.trim(), about.value.trim(), logo.value]), clean = state();
     guard(d, () => state() !== clean, () => save.disabled);
-    d.addFiles = addFiles; draw(); name.focus();
+    d.addFiles = logo.addFiles; name.focus();
   }
 
   // ---------- ফোনের ট্যাব ----------
@@ -579,14 +678,18 @@
       h("button", { class: "side-main", "aria-pressed": String(filter === id), onclick: () => { filter = id; company = null; render(); } },
         !id ? icon("grid") : id === data.me.id ? icon("user") : avatar(id, name), h("span", {}, name),
         h("i", { class: "new-dot", "data-new-of": id || "" }), h("b", {}, num(openCount(id)))), extra);
+    const people = list => list.map(c => row(c.id, c.name,
+      h("button", { class: "icon-btn small", title: L.keyTitle, "aria-label": `${c.name}: ${L.keyTitle}`, onclick: () => clientDialog(c) }, icon("key"))));
+    const link = (name, label, onclick) => h("div", { class: "side-row side-act" }, h("button", { class: "side-main", onclick }, icon(name), h("span", {}, label)));
+    const clients = data.clients.filter(c => !c.worker);
     return h("aside", { class: "side" }, logo(),
-      h("nav", { "aria-label": L.clients },
+      h("nav", { "aria-label": L.people },
         row(null, L.all), row(data.me.id, L.mine),
-        h("h2", {}, L.clients),
-        data.clients.map(c => row(c.id, c.name,
-          h("button", { class: "icon-btn small", title: L.keyTitle, "aria-label": `${c.name}: ${L.keyTitle}`,
-            onclick: () => clientDialog(c) }, icon("key")))),
-        !data.clients.length && h("p", { class: "muted" }, L.noClients)));
+        // টিম কাজ করে, ক্লায়েন্ট কাজ দেয়; দুটো সবসময় আলাদা
+        data.team && [h("h2", {}, L.team), people(team()), link("plus", L.addWorker, () => personDialog(true))],
+        h("h2", {}, L.clients), people(clients),
+        data.team ? link("plus", L.addClient, () => personDialog(false)) : !clients.length && h("p", { class: "muted" }, L.noClients),
+        data.team && [h("h2", {}, L.space), link("gear", L.settings, settingsDialog), data.me.root && link("building", L.allSpaces, spacesDialog)]));
   }
 
   const DONE_SHOWN = 10;
@@ -604,7 +707,7 @@
         long && h("button", { class: "add", onclick: () => { allDone = !allDone; render(); } }, allDone ? L.showLess : L.showAll(num(all.length))),
         (key === "list" || key === "high") &&
           h("button", { class: "add", onclick: () => taskDialog(null, key === "high") }, icon("plus"), L.add));
-      if (data.me.admin) dropTarget(col, list, key);
+      if (data.me.admin || data.me.worker) dropTarget(col, list, key);
       return col;
     }));
     activeTab(); paintNew();
@@ -702,7 +805,8 @@
     data.tasks.splice(i < 0 ? data.tasks.length : i, 0, t);
     snapshot = ""; markSeen([id]); render();
     if (undoable && from !== status)
-      toast(L.moved(L.cols[status]), { label: L.undo, run: () => move(id, from, next, false) });
+      toast(L.moved(L.cols[status]), [status === "done" && data.delivery && !t.delivered_at && { label: L.addDelivery, run: () => deliverDialog(id) },
+        { label: L.undo, run: () => move(id, from, next, false) }]);
     return act("todo_move", { p_id: id, p_status: status, p_before: before });
   }
 
@@ -716,17 +820,17 @@
       find()?.focus({ preventScroll: true });
     } });
   }
-  // options: [মান, রঙের class, লেখা]; find: বোর্ড নতুন করে আঁকা হলে একই চিহ্নটা আবার খুঁজে দেয়
-  function optionMenu(btn, { id, title, find, now, options, pick }) {
+  // options: [মান, রঙের class, লেখা, গোল চিহ্নের বদলে যা বসবে]; find: বোর্ড নতুন করে আঁকা হলে একই চিহ্নটা আবার খুঁজে দেয়
+  function optionMenu(btn, { id, title, find, now, options, pick, label = L.setStatus }) {
     if (pressed === id) { pressed = null; return; }
     const old = document.querySelector(".status-menu");
     if (old) { const same = old.dataset.for === id; old.close(); if (same) return; }
     btn.setAttribute("aria-expanded", "true");
     const same = () => btn.isConnected ? btn : find();
     const choose = k => { menu.close(); if (k === now) same()?.focus({ preventScroll: true }); else pick(k); };
-    const menu = h("div", { class: "status-menu", popover: "manual", role: "menu", "aria-label": `${title}: ${L.setStatus}`, "data-for": id },
-      options.map(([k, look, text], i) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(k === now), class: look, style: `--i:${i}`, onclick: () => choose(k) },
-        h("i", { class: "dot" }), h("span", {}, text), k === now && icon("check"))));
+    const menu = h("div", { class: "status-menu", popover: "manual", role: "menu", "aria-label": `${title}: ${label}`, "data-for": id },
+      options.map(([k, look, text, lead], i) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(k === now), class: look, style: `--i:${i}`, onclick: () => choose(k) },
+        lead || h("i", { class: "dot" }), h("span", {}, text), k === now && icon("check"))));
     const outside = e => {
       if (menu.contains(e.target)) return;
       if (btn.contains(e.target)) {
@@ -762,19 +866,20 @@
   }
 
   // ---------- নতুন কী এসেছে ----------
-  // প্রতি কাজের শেষ দেখা অবস্থা [status, কমেন্ট, ছবি] এই ডিভাইসেই থাকে
+  // প্রতি কাজের শেষ দেখা অবস্থা [status, কমেন্ট, ছবি, জমা] এই ডিভাইসেই থাকে
   let seen = null;
   const mine = new Set();                 // আমি নিজে এইমাত্র বদলেছি, তাই "নতুন" না
   const seenKey = () => `todo-seen-${DEMO ? "demo-" : ""}${data.me.id}`;
-  const stateOf = t => [t.status, t.comments || 0, t.images?.length || 0];
+  const stateOf = t => [t.status, t.comments || 0, t.images?.length || 0, t.delivered_at || ""];
   function whatsNew(t) {
     const old = seen?.[t.id], { me } = data;
-    if (seen && !old && me.admin && t.owner_id !== me.id) return "new";
+    if (seen && !old && (me.admin || me.worker) && t.owner_id !== me.id) return "new";
     if (t.unread > 0) return "comment";                  // সার্ভার জানে, তাই নতুন ফোনেও ঠিক থাকে
     if (!old) return null;
+    if (t.delivered_at && t.delivered_at !== old[3]) return "delivery";
     if (t.unread == null && (t.comments || 0) > old[1] && t.last_by !== me.id) return "comment";
     if ((t.images?.length || 0) > old[2]) return "image";
-    return !me.admin && t.status !== old[0] ? "status" : null;
+    return (!me.admin || t.assignee_id) && t.status !== old[0] ? "status" : null;      // অ্যাডমিনের জন্য শুধু টিম সরালে
   }
   function syncSeen() {
     if (!seen) {
@@ -807,14 +912,14 @@
       b.hidden = !why; b.dataset.why = why || ""; b.title = b.textContent = why ? L.fresh[why] : "";
     });
     document.querySelectorAll("[data-new-of]").forEach(el =>
-      el.classList.toggle("has-new", fresh.some(t => !el.dataset.newOf || t.owner_id === el.dataset.newOf)));
+      el.classList.toggle("has-new", fresh.some(t => belongs(t, el.dataset.newOf))));
     document.querySelectorAll(".tabs button").forEach(el =>
       el.classList.toggle("has-new", fresh.some(t => t.status === el.dataset.key && inScope(t))));
     document.querySelectorAll("[data-co]").forEach(el => el.classList.toggle("has-new", fresh.some(t => t.company_id === el.dataset.co)));
     paintInbox();
     const pill = document.querySelector(".new-pill");
     if (pill) { pill.hidden = !fresh.length; pill.querySelector("b").textContent = L.newCount(num(fresh.length)); }
-    document.title = (fresh.length ? `(${fresh.length}) ` : "") + APP_NAME;
+    document.title = (fresh.length ? `(${fresh.length}) ` : "") + appName();
     if (navigator.setAppBadge) (fresh.length ? navigator.setAppBadge(fresh.length) : navigator.clearAppBadge()).catch(() => {});
   }
 
@@ -869,13 +974,13 @@
     remove && h("button", { type: "button", class: "icon-btn small", title: L.removeSub, "aria-label": `${L.removeSub}: ${s.title}`, onclick: remove }, icon("close")));
 
   function card(t, prev) {
-    const { admin } = data.me, done = t.status === "done";
+    const { admin, worker } = data.me, done = t.status === "done", runs = canRun(t);
     const canEdit = editable(t);
     const today = isoDay();
     const late = t.due && !done && t.due < today;
-    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, draggable: admin && !coarse ? "true" : null,
+    const el = h("article", { class: "card" + (done ? " is-done" : ""), "data-id": t.id, draggable: runs && !coarse ? "true" : null,
       onclick: e => { if (!e.target.closest("button, select, a")) detailDialog(t.id); } },
-      admin
+      runs
         ? h("button", { class: "tick", title: L.setStatus, "aria-label": `${t.title}: ${L.setStatus}`, "aria-haspopup": "menu",
             onclick: e => statusMenu(e.currentTarget, t) }, icon("check"))
         : h("span", { class: "tick" }, icon("check")),
@@ -892,16 +997,19 @@
           dayText(t.due) + (late ? " · " + L.late : t.due === today && !done ? " · " + L.today : "")),
           t.subs?.length > 0 && h("button", { class: "talk sub-count", title: L.subs, "aria-label": `${t.title}: ${L.subs} ${subCount(t.subs)}`, onclick: () => detailDialog(t.id) },
             h("i", { class: "prog" }, h("i", { style: `width:${100 * t.subs.filter(s => s.done).length / t.subs.length}%` })), subCount(t.subs)),
+          t.delivered_at && h("button", { class: "talk delivered", title: L.delivery, "aria-label": `${t.title}: ${L.delivery}`, onclick: () => detailDialog(t.id) }, icon("box"), L.delivery),
           t.comments > 0 && h("button", { class: "talk", title: L.comments, "aria-label": `${t.title}: ${L.comments} ${num(t.comments)}`, onclick: () => detailDialog(t.id, [], true) }, icon("chat"), num(t.comments)),
           // এক ক্লায়েন্টের বোর্ডে নাম বারবার লেখার মানে নেই; কোম্পানির নাম থাকলে শুধু মুখ
-          admin && !filter && data.tasks.some(x => x.owner_id !== t.owner_id) && h("span", { class: "owner" + (companyOf(t.company_id) ? " face" : ""), title: ownerName(t.owner_id) },
-            avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), h("span", {}, ownerName(t.owner_id)))),
+          (admin || worker) && (!filter || isWorker(filter)) && data.tasks.some(x => x.owner_id !== t.owner_id) && h("span", { class: "owner" + (companyOf(t.company_id) ? " face" : ""), title: ownerName(t.owner_id) },
+            avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : ownerName(t.owner_id)), h("span", {}, ownerName(t.owner_id))),
+          admin && t.assignee_id && t.assignee_id !== filter && h("span", { class: "owner assignee", title: L.assignedTo(ownerName(t.assignee_id)) },
+            icon("right"), avatar(t.assignee_id, ownerName(t.assignee_id)), h("span", {}, ownerName(t.assignee_id)))),
         canEdit && h("div", { class: "tools" },
           admin && prev && !done && h("button", { class: "icon-btn small", title: L.moveUp, "aria-label": `${t.title}: ${L.moveUp}`,
             onclick: () => move(t.id, t.status, prev.id) }, icon("up")),
           h("button", { class: "icon-btn small", title: L.edit, "aria-label": `${t.title}: ${L.edit}`, onclick: () => taskDialog(t) }, icon("edit")))));
-    if (admin && coarse) touchDrag(el, t);
-    else if (admin) {
+    if (runs && coarse) touchDrag(el, t);
+    else if (runs) {
       el.addEventListener("dragstart", e => {
         dragId = t.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.title);
         setTimeout(() => el.classList.add("dragging"));
@@ -969,13 +1077,13 @@
         if (res.error) { rising = rising.filter(x => !ready.includes(x)); if (d.open) drawPics(); break; }
       }
     }
-    // সাব-কাজ: যোগ সবাই করতে পারে, টিক দেয় অ্যাডমিন
+    // সাব-কাজ: যোগ সবাই করতে পারে, টিক দেয় অ্যাডমিন বা যার হাতে কাজটা
     const subList = h("ul", { class: "subs" }), subHead = h("h3", {});
     const drawSubs = () => {
       const subs = t.subs || [];
       subHead.replaceChildren(L.subs, subs.length ? h("small", {}, subCount(subs)) : "");
       subList.replaceChildren(...subs.map(s => subRow(s, {
-        toggle: data.me.admin && (e => optionMenu(e.currentTarget, { id: s.id, title: s.title, now: !!s.done,
+        toggle: canRun(t) && (e => optionMenu(e.currentTarget, { id: s.id, title: s.title, now: !!s.done,
           find: () => subList.querySelector(`[data-sub="${s.id}"]`), options: [[false, "list", L.subUndone], [true, "done", L.subDone]], pick: () => tickSub(s) })),
         remove: editable(t) && (async () => { await act("todo_sub_delete", { p_id: s.id }); syncSubs(); }),
       })));
@@ -1010,7 +1118,7 @@
       const act = (name, label, run) => h("button", { type: "button", title: label, "aria-label": label, onclick: e => { e.stopPropagation(); run(); } }, icon(name));
       talk.replaceChildren(...list.flatMap((c, i) => {
         const me = c.author_id === data.me.id, day = dayOf(c.created_at), top = !near(list[i - 1], c), end = !list[i + 1] || !near(c, list[i + 1]);
-        const status = c === lastMine && t.owner_id !== (data.me.admin ? data.me.id : null) && data.chat ? (seenAt && new Date(seenAt) >= new Date(c.created_at) ? L.seenBy : L.sent) : "";
+        const status = c === lastMine && (t.assignee_id || t.owner_id !== (data.me.admin ? data.me.id : null)) && data.chat ? (seenAt && new Date(seenAt) >= new Date(c.created_at) ? L.seenBy : L.sent) : "";
         const foot = [c.edited && L.edited, end && clock(c.created_at), status].filter(Boolean).join(" · ");
         const row = h("div", { class: "say" + (me ? " me" : "") + (top ? " lead" : "") + (end ? " end" : "") },
           !me && (end ? avatar(c.author_id, c.name, c.photo_id) : h("span", { class: "gap" })),
@@ -1125,17 +1233,37 @@
     text.addEventListener("input", () => { fit(); if (!editing) draft(text.value); });
     text.value = localStorage.getItem(DRAFT + id) || "";
 
-    const owner = data.me.admin && ownerName(t.owner_id);
-    // অ্যাডমিন কাজ খুলে রেখেই ধাপ বদলাতে পারে
-    const stageTag = h(data.me.admin ? "button" : "span", { type: data.me.admin ? "button" : null, title: data.me.admin ? L.setStatus : null, "aria-haspopup": data.me.admin ? "menu" : null,
-      onclick: data.me.admin ? () => optionMenu(stageTag, { id: "stage-" + id, title: t.title, find: () => stageTag, now: t.status,
+    const owner = (data.me.admin || data.me.worker) && ownerName(t.owner_id), runs = canRun(t);
+    // অ্যাডমিন বা যার হাতে কাজটা, খুলে রেখেই ধাপ বদলাতে পারে
+    const stageTag = h(runs ? "button" : "span", { type: runs ? "button" : null, title: runs ? L.setStatus : null, "aria-haspopup": runs ? "menu" : null,
+      onclick: runs ? () => optionMenu(stageTag, { id: "stage-" + id, title: t.title, find: () => stageTag, now: t.status,
         options: COLUMNS.map(k => [k, k, L.cols[k]]), pick: k => { move(id, k); t = task() || t; drawStage(); stageTag.focus({ preventScroll: true }); } }) : null });
-    const drawStage = () => { stageTag.className = "stage-tag " + t.status; stageTag.replaceChildren(h("i", { class: "dot" }), L.cols[t.status], data.me.admin ? icon("down") : ""); };
+    const drawStage = () => { stageTag.className = "stage-tag " + t.status; stageTag.replaceChildren(h("i", { class: "dot" }), L.cols[t.status], runs ? icon("down") : ""); };
+    // কাজটা টিমের কার হাতে, শুধু অ্যাডমিন বদলায়
+    const helpers = data.me.admin && data.team ? team() : [];
+    const assignTag = helpers.length > 0 && h("button", { type: "button", class: "stage-tag", title: L.assign, "aria-haspopup": "menu", onclick: () => optionMenu(assignTag, {
+      id: "who-" + id, title: t.title, label: L.assign, find: () => assignTag, now: t.assignee_id || null,
+      options: [[null, "", L.unassigned, icon("user")], ...helpers.map(c => [c.id, "", c.name, avatar(c.id, c.name)])],
+      pick: async k => { mine.add(id); await act("todo_assign", { p_id: id, p_user: k }, k ? L.assignedTo(ownerName(k)) : L.unassigned); if (!data || !d.open) return; t = task() || t; drawAssign(); assignTag.focus({ preventScroll: true }); } }) });
+    const drawAssign = () => assignTag && assignTag.replaceChildren(t.assignee_id ? avatar(t.assignee_id, ownerName(t.assignee_id)) : icon("user"), t.assignee_id ? ownerName(t.assignee_id) : L.assign, icon("down"));
+    drawAssign();
     drawStage();
+    // জমা দেওয়া কাজ সবার উপরে, কারণ কাজ শেষ হলে ক্লায়েন্ট এটার জন্যই আসে
+    const parcel = h("section", { class: "parcel", "aria-label": L.delivery });
+    const drawParcel = () => {
+      const edit = () => deliverDialog(id, () => { if (!data || !d.open) return; t = task() || t; drawParcel(); drawStage(); });
+      parcel.hidden = !data.delivery || !(t.delivered_at || t.files?.length || runs);
+      parcel.classList.toggle("none", !t.delivered_at && !t.files?.length);
+      parcel.replaceChildren(...(parcel.classList.contains("none") ? [h("button", { type: "button", class: "drop", onclick: edit }, icon("box"), L.addDelivery)] : [
+        h("div", { class: "label-row" }, h("h3", {}, icon("box"), L.delivery, t.delivered_at ? h("small", {}, dayName(dayOf(t.delivered_at))) : ""), runs && h("button", { type: "button", class: "list-btn", onclick: edit }, icon("edit"), L.edit)),
+        t.result && h("div", { class: "details full" }, rich(t.result)),
+        t.files?.length > 0 && h("ul", { class: "files" }, t.files.map(f => fileRow(f, h("button", { type: "button", class: "icon-btn", title: L.download, "aria-label": `${L.download}: ${f.name}`, onclick: e => download(f, e.currentTarget) }, icon("download")))))].filter(Boolean)));
+    };
     const body = h("div", { class: "fields" },
       h("div", { class: "meta" }, stageTag,
-        companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner),
+        companyTag(t), owner && h("span", { class: "owner" }, avatar(t.owner_id, t.owner_id === data.me.id ? data.me.name : owner), owner), assignTag,
         t.due && h("span", { class: "due" }, icon("clock"), dayText(t.due))),
+      parcel,
       t.details && h("div", { class: "details full" }, rich(t.details)),
       data.images && (canAdd || t.images?.length > 0) && h("div", { class: "field" }, picker, picHead, pics),
       data.subs && h("div", { class: "field" }, subHead, subList, subNew.row),
@@ -1162,18 +1290,98 @@
     });
     body.addEventListener("scroll", () => { if (atEnd()) jump.hidden = true; });
     d.reload = () => { if (data.comments) load(); };
-    drawPics(); drawSubs();
+    drawPics(); drawSubs(); drawParcel();
     const poll = data.comments && setInterval(() => { if (!document.hidden) load(); }, 5000);
     d.addEventListener("close", () => { clearInterval(poll); if (changed && data) { mine.add(id); refresh(true); } });
     if (data.comments) load();
     if (files.length) addFiles(files);
   }
 
+  // ---------- কাজ জমা দেওয়া ----------
+  const MAX_FILE = 5 * 1048576, MAX_FILES = 10;
+  const sizeText = n => n < 1048576 ? `${num(Math.max(1, Math.round(n / 1024)))} KB` : `${num((n / 1048576).toFixed(1))} MB`;
+  const fileRow = (f, button) => h("li", {}, h("span", { class: "file-pic" }, f.thumb ? h("img", { src: JPEG + f.thumb, alt: "" }) : f.pic ? thumbImg(f.id) : icon("file")),
+    h("span", { class: "file-name" }, f.name, h("small", {}, sizeText(f.size))), button);
+  async function download(f, btn) {
+    btn.disabled = true;
+    const res = await rpc("todo_file", { p_id: f.id });
+    btn.disabled = false;
+    if (res.error) return toast(message(res));
+    // সবসময় ফাইল হিসেবে নামে, ব্রাউজারে খোলে না; তাই ভেতরে script থাকলেও চলে না
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(res.data), c => c.charCodeAt(0))], { type: "application/octet-stream" }));
+    h("a", { href: url, download: f.name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  function deliverDialog(id, after) {
+    const t = data?.tasks.find(x => x.id === id);
+    if (!t) return;
+    const note = h("textarea", { id: "v-note", rows: 5, maxlength: 4000, placeholder: L.deliverPh, value: t.result || "" }), list = listArea(note);
+    let files = [...(t.files || [])], sent = false;
+    const removed = [], rows = h("ul", { class: "files" });
+    const picker = h("input", { type: "file", id: "v-files", multiple: true, hidden: true, onchange: () => { const f = [...picker.files]; picker.value = ""; addFiles(f); } });
+    const draw = () => rows.replaceChildren(...files.map(f => fileRow(f, h("button", { type: "button", class: "icon-btn", title: L.removeFile, "aria-label": `${L.removeFile}: ${f.name}`, onclick: () => {
+      files = files.filter(x => x !== f); if (f.id) removed.push(f.id); draw();
+    } }, icon("close")))));
+    async function addFiles(picked) {
+      for (const f of picked) {
+        if (files.length >= MAX_FILES) { toast(L.errors.too_many_files); break; }
+        if (f.size > MAX_FILE) { toast(L.errors.big_file); continue; }
+        try {
+          const url = await new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = () => no(rd.error); rd.readAsDataURL(f); });
+          const body = url.slice(url.indexOf(",") + 1);
+          if (!f.size || !body) throw new Error("empty file");
+          const thumb = f.type.startsWith("image/") ? await shrink(f).then(x => x.thumb, () => null) : null;
+          if (files.length < MAX_FILES) files.push({ name: f.name, size: f.size, data: body, thumb });
+          draw();
+        } catch (e) { console.warn("file", e); toast(L.errors.bad_file); }
+      }
+    }
+    const done = toggle("v-done", true, L.markDone, L.markDoneHelp), save = h("button", { class: "btn primary" }, t.delivered_at ? L.save : L.deliver);
+    const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
+      e.preventDefault();
+      if (!list.clean() && !files.length && !t.delivered_at) { toast(L.errors.empty_delivery); return note.focus(); }
+      const label = [...save.childNodes];
+      const step = async (fn, args) => { version++; const res = await rpc(fn, args); if (res.error === "auth") signedOut(); else if (res.error) toast(message(res)); return res.error ? null : res; };
+      save.disabled = true;
+      const ok = await (async () => {
+        while (removed.length) { if (!await step("todo_file_delete", { p_id: removed[0] })) return false; sent = true; removed.shift(); }
+        const fresh = files.filter(f => !f.id);
+        for (const [i, f] of fresh.entries()) {
+          save.replaceChildren(L.uploadingFile(num(i + 1), num(fresh.length)));
+          const up = await step("todo_file_add", { p_task: id, p_name: f.name, p_data: f.data, p_thumb: f.thumb });
+          if (!up) return false;
+          f.id = up.id; f.data = null; sent = true;      // মাঝপথে আটকালে আবার চাপলে বাকিগুলোই যায়
+        }
+        // আগে ধাপ, শেষে জমা: তাই ক্লায়েন্টের ফোনে "জমা হয়েছে" খবরটাই থাকে
+        if (t.status !== "done" && done.box.checked && !await step("todo_move", { p_id: id, p_status: "done", p_before: null })) return false;
+        return !!await step("todo_deliver", { p_task: id, p_note: list.clean() });
+      })();
+      save.disabled = false; save.replaceChildren(...label);
+      if (!data) return;
+      mine.add(id); snapshot = "";
+      if (ok) { d.close(); toast(t.delivered_at ? L.saved : L.delivered); }
+      await refresh(); after?.();
+    } },
+      h("header", {}, h("div", {}, h("h2", { id: "v-head" }, L.addDelivery), h("p", { class: "muted" }, t.title)),
+        h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
+      h("div", { class: "fields" },
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", { for: "v-note" }, L.details), list.btn), note),
+        h("div", { class: "field" }, h("label", { for: "v-files" }, L.files), picker, rows,
+          h("button", { type: "button", class: "drop", onclick: () => picker.click() }, icon("file"), h("span", {}, L.dropFiles, h("b", {}, L.chooseFiles))), h("small", {}, L.fileLimit)),
+        t.status !== "done" && done.el),
+      h("footer", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
+    d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "v-head");
+    const state = () => JSON.stringify([list.clean(), files.map(f => f.id || f.name), removed]), clean = state();
+    guard(d, () => state() !== clean, () => save.disabled);
+    d.addEventListener("close", () => { if (sent && data) { mine.add(id); refresh(true).then(() => after?.()); } });
+    d.addFiles = addFiles; d.anyFile = true; draw(); note.focus();
+  }
+
   // ফ্রি ডাটাবেসের ৫০০ MB এর কতটা গেছে, শুধু অ্যাডমিন দেখে
   function storageSection() {
-    const mb = data.storage / 1048576, part = Math.min(100, mb / 5), full = part > 65;
+    const max = data.storage_max || 500, mb = data.storage / 1048576, part = Math.min(100, 100 * mb / max), full = part > 65;
     return h("section", { class: "storage" + (full ? " full" : "") },
-      h("div", {}, h("b", {}, L.storage), h("span", { class: "muted" }, L.storageUsed(num(mb < 10 ? mb.toFixed(1) : Math.round(mb)), num(500)))),
+      h("div", {}, h("b", {}, L.storage), h("span", { class: "muted" }, L.storageUsed(num(mb < 10 ? mb.toFixed(1) : Math.round(mb)), num(max)))),
       h("i", { class: "prog" }, h("i", { style: `width:${Math.max(1, part)}%` })),
       h("p", { class: "muted" }, full ? L.storageFull : L.storageNote));
   }
@@ -1267,7 +1475,10 @@
       h("span", {}, label, h("small", {}, sub)));
 
     const owner = admin && !t && h("select", { id: "t-owner" },
-      [data.me, ...data.clients].map(c => h("option", { value: c.id, selected: c.id === filter }, ownerName(c.id))));
+      [data.me, ...data.clients.filter(c => !c.worker)].map(c => h("option", { value: c.id, selected: c.id === filter }, ownerName(c.id))));
+    const doer = t ? t.assignee_id || "" : isWorker(filter) ? filter : "";
+    const assign = admin && data.team && team().length > 0 && h("select", { id: "t-assign" },
+      h("option", { value: "" }, L.unassigned), team().map(c => h("option", { value: c.id, selected: c.id === doer }, c.name)));
     // কোম্পানির তালিকা বাছাই করা ক্লায়েন্ট অনুযায়ী বদলায়
     const co = h("select", { id: "t-company", onchange: () => coPick = co.value });
     let coPick = t ? t.company_id || "" : company && company !== "none" ? company : "";
@@ -1329,10 +1540,12 @@
       const ok = await (async () => {
         const res = await step("todo_save", { p_id: taskId, p_title: title.value, p_details: list.clean(),
           p_due: due.value || null, p_high: prio.checked, p_owner: owner ? owner.value : null,
-          ...(data.companies && { p_company: co.value || null }) });
+          ...(data.companies && { p_company: co.value || null }), ...(assign && !taskId && { p_assignee: assign.value || null }) });
         if (!res) return false;
+        if (assign && t && assign.value !== doer && !await step("todo_assign", { p_id: t.id, p_user: assign.value || null })) return false;
         taskId = taskId || res.id; mine.add(taskId);      // মাঝপথে ছবি আটকালে আবার চাপলে নতুন কাজ না খুলে এটাতেই যাবে
         if (owner) owner.disabled = true;
+        if (assign && !t) assign.disabled = true;
         const names = [...subs.map(s => s.title), subNew.input.value.trim()].filter(Boolean);
         if (names.length) {
           if (!await step("todo_sub_add", { p_task: taskId, p_titles: names })) return false;
@@ -1359,11 +1572,12 @@
     } },
       h("header", {},
         h("div", {}, h("h2", { id: "t-head" }, t ? L.editTask : L.newTask),
-          t ? null : h("p", { class: "muted" }, admin ? L.subNewAdmin : L.subNew)),
+          t ? null : h("p", { class: "muted" }, admin ? L.subNewAdmin : data.me.worker ? L.subNewTeam : L.subNew)),
         h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "t-title" }, L.titleLabel), title),
         owner && h("div", { class: "field" }, h("label", { for: "t-owner" }, L.owner), owner), coField,
+        assign && h("div", { class: "field" }, h("label", { for: "t-assign" }, L.assign, optional()), assign),
         h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", { for: "t-details" }, L.details, optional()), list.btn), details),
         data.subs && !t && h("div", { class: "field" }, h("label", { for: "sub-new" }, L.subs, optional()), subList, subNew.row),
         data.images && h("div", { class: "field" }, h("label", { for: "t-files" }, L.images, optional()), picker, grid),
@@ -1381,7 +1595,7 @@
         } }, L.del),
         h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
     d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "t-head");
-    const state = () => JSON.stringify([title.value.trim(), list.clean(), due.value, prio.checked, co.value, subs, subNew.input.value.trim(), shots.map(s => s.id || "new"), removed]);
+    const state = () => JSON.stringify([title.value.trim(), list.clean(), due.value, prio.checked, co.value, assign && assign.value, subs, subNew.input.value.trim(), shots.map(s => s.id || "new"), removed]);
     const clean = state();
     guard(d, () => state() !== clean, () => save.disabled);
     if (data.images) d.addFiles = addFiles;
@@ -1452,10 +1666,71 @@
     d.addEventListener("keydown", e => { if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1); });
     drawStrip(); show();
   }
+  // ---------- মানুষ আর workspace ----------
+  // ভূমিকা বাছা: টিম না ক্লায়েন্ট
+  function rolePicker(worker) {
+    const radio = (id, on) => { const r = h("input", { id, type: "radio", name: "role" }); r.checked = on; return r; };
+    const doer = radio("r-team", worker), giver = radio("r-client", !worker), note = h("p", { class: "muted" });
+    const draw = () => note.textContent = doer.checked ? L.teamHelp : L.clientHelp;
+    doer.addEventListener("change", draw); giver.addEventListener("change", draw); draw();
+    const option = (r, name, label) => h("label", { class: "option" }, r, icon(name), h("span", {}, label));
+    return { worker: () => doer.checked, el: h("fieldset", { class: "field role" }, h("legend", {}, L.role),
+      h("div", { class: "options" }, option(doer, "check", L.team), option(giver, "user", L.client)), note) };
+  }
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast(L.copied); }
+    catch { prompt(L.copy, text); }       // clipboard বন্ধ থাকলে হাতে কপি করা যায়
+  }
+  const copyRow = (label, text, show = text) => h("div", { class: "copy-row" }, h("span", {}, show.replace(/^https?:\/\//, "")),
+    h("button", { type: "button", class: "btn", onclick: () => copy(text) }, icon("copy"), label));
+  const spaceUrl = () => linkOf(data.space.home ? "" : data.space.slug);
+
+  // নতুন বোর্ডে শুরু করার পথ দেখায়; মানুষ বা কাজ এলে নিজে থেকে চলে যায়
+  function starter() {
+    if (!data.team || !data.me.admin || data.clients.length || data.tasks.length) return false;
+    const step = (title, text, ...act) => h("li", {}, h("div", {}, h("b", {}, title), h("p", { class: "muted" }, text)), act);
+    return h("section", { class: "starter", "aria-label": L.startTitle }, h("h2", {}, L.startTitle), h("ol", {},
+      step(L.team, L.teamHelp, h("button", { class: "btn", onclick: () => personDialog(true) }, icon("plus"), L.addWorker)),
+      step(L.clients, L.startClients, h("button", { class: "btn", onclick: () => copy(spaceUrl()) }, icon("copy"), L.copyLink)),
+      step(L.settings, L.startSettings, h("button", { class: "btn", onclick: settingsDialog }, icon("gear"), L.open))));
+  }
+
+  function personDialog(worker) {
+    const name = h("input", { id: "p-name", required: true, maxlength: 40, autocomplete: "off" });
+    const pin = h("input", { id: "p-pin", inputmode: "numeric", maxlength: 4, class: "pin", autocomplete: "off", required: true });
+    const error = h("p", { class: "error", role: "alert" }), role = rolePicker(worker), save = h("button", { class: "btn primary" }, L.addPerson);
+    const d = openDialog(h("form", { onsubmit: async e => {
+      e.preventDefault(); error.textContent = ""; save.disabled = true;
+      const who = name.value.trim(), code = digits(pin.value.trim());
+      const res = await rpc("todo_person", { p_id: null, p_worker: role.worker(), p_name: who, p_pin: code });
+      save.disabled = false;
+      if (res.error === "auth") return signedOut();
+      if (res.error) { error.textContent = message(res); return; }
+      const invite = L.invite(data.space.name, spaceUrl(), who, code);
+      d.dirty = () => false;
+      d.replaceChildren(h("h2", {}, L.personAdded(who)), h("p", { class: "muted" }, L.sendInvite), h("pre", { class: "invite" }, invite),
+        h("div", { class: "actions" }, h("button", { class: "btn", onclick: () => d.close() }, L.close),
+          h("button", { class: "btn primary", onclick: () => copy(invite) }, icon("copy"), L.copyInvite)));
+      await refresh(true);
+    } }, h("h2", {}, L.addPerson), role.el,
+      h("label", { for: "p-name" }, L.name), name, h("label", { for: "p-pin" }, L.pin), pin, error,
+      h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
+    guard(d, () => !!(name.value.trim() || pin.value.trim()), () => save.disabled);
+    name.focus();
+  }
+
   function clientDialog(c) {
     const pin = h("input", { id: "c-pin", inputmode: "numeric", maxlength: 4, class: "pin", autocomplete: "off", required: true });
-    const photo = data.photos && photoSection(c.id, c.name);
-    const d = openDialog(photo && h("h2", {}, c.name), photo, h("form", { onsubmit: async e => {
+    const photo = data.photos && photoSection(c.id, c.name), role = data.team && rolePicker(c.worker);
+    // ভূমিকা বাছলেই সেভ হয়
+    role && role.el.addEventListener("change", async () => {
+      const busy = !role.worker() && data.tasks.some(t => t.assignee_id === c.id), back = () => { d.close(); clientDialog(c); };
+      if (busy && !confirm(L.confirmRole(c.name))) return back();
+      const res = await act("todo_person", { p_id: c.id, p_worker: role.worker() }, L.saved);
+      if (!data) return;
+      if (res.error) back(); else { d.close(); clientDialog(data.clients.find(x => x.id === c.id) || c); }
+    });
+    const d = openDialog(photo && h("h2", {}, c.name), photo, role && role.el, h("form", { onsubmit: async e => {
       e.preventDefault();
       const res = await act("todo_client", { p_id: c.id, p_pin: digits(pin.value.trim()) }, L.pinSet);
       if (!res.error) d.close();
@@ -1465,13 +1740,63 @@
       h("label", { for: "c-pin" }, L.newPin), pin,
       h("div", { class: "actions" },
         h("button", { type: "button", class: "btn danger", onclick: async () => {
-          if (!confirm(L.confirmClient(c.name))) return;
-          const res = await act("todo_client", { p_id: c.id, p_delete: true }, L.clientDeleted);
+          if (!confirm(c.worker ? L.confirmWorker(c.name) : L.confirmClient(c.name))) return;
+          const res = await act("todo_client", { p_id: c.id, p_delete: true }, c.worker ? L.workerRemoved : L.clientDeleted);
           if (!res.error) d.close();
-        } }, L.delClient),
+        } }, c.worker ? L.delWorker : L.delClient),
         h("button", { type: "button", class: "btn", onclick: () => d.close() }, L.cancel),
         h("button", { class: "btn primary" }, L.changePin))));
     if (photo) d.addFiles = photo.addFiles;
+  }
+
+  const toggle = (id, on, label, help) => {
+    const box = h("input", { id, type: "checkbox" }); box.checked = on;
+    return { box, el: h("label", { class: "switch", for: id }, h("span", {}, label, h("small", {}, help)), box, h("i", {})) };
+  };
+  function settingsDialog() {
+    const sp = data.space, name = h("input", { id: "w-name", required: true, maxlength: 60, autocomplete: "off", value: sp.name });
+    const logo = logoPicker("w-logo", sp.logo_id), join = toggle("w-join", sp.join, L.openJoin, L.openJoinHelp), save = h("button", { class: "btn primary" }, L.save);
+    const d = openDialog(h("form", { class: "task-form", onsubmit: async e => {
+      e.preventDefault(); save.disabled = true;
+      const res = await act("todo_space_save", { p_name: name.value, p_join: join.box.checked, p_logo: logo.value }, L.saved);
+      save.disabled = false;
+      if (!res.error) d.close();
+    } },
+      h("header", {}, h("h2", { id: "w-head" }, L.settings), h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.tryClose() }, icon("close"))),
+      h("div", { class: "fields" },
+        h("div", { class: "field" }, h("label", {}, L.shareLink), copyRow(L.copy, spaceUrl()), h("small", {}, L.shareHelp)),
+        h("div", { class: "field" }, h("label", { for: "w-name" }, L.spaceName), name),
+        logo.field, join.el),
+      h("footer", { class: "actions" }, h("button", { type: "button", class: "btn", onclick: () => d.tryClose() }, L.cancel), save)));
+    d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "w-head");
+    const state = () => JSON.stringify([name.value.trim(), join.box.checked, logo.value]), clean = state();
+    guard(d, () => state() !== clean, () => save.disabled);
+    d.addFiles = logo.addFiles;
+  }
+
+  // মূল workspace এর অ্যাডমিন দেখে কারা কারা ব্যবহার করছে; তাদের কাজ বা কমেন্ট দেখা যায় না
+  function spacesDialog() {
+    const box = h("div", { class: "fields" });
+    const d = openDialog(h("div", { class: "task-form" }, h("header", {}, h("div", {}, h("h2", { id: "w-all" }, L.allSpaces), h("p", { class: "muted" }, L.allSpacesHelp)),
+      h("button", { type: "button", class: "icon-btn", title: L.close, "aria-label": L.close, onclick: () => d.close() }, icon("close"))), box));
+    d.classList.add("task-dialog"); d.setAttribute("aria-labelledby", "w-all");
+    const run = async (fn, args, ok) => { const res = await rpc(fn, args); if (res.error === "auth") return signedOut(); toast(res.error ? message(res) : ok); if (d.open) draw(); };
+    async function draw() {
+      const res = await rpc("todo_spaces_list");
+      if (!d.open) return;
+      if (res.error) { if (res.error === "auth") signedOut(); else toast(message(res)); return; }
+      const open = toggle("w-signup", res.signup, L.openSignup, L.openSignupHelp);
+      open.box.addEventListener("change", () => run("todo_space_save", { p_name: data.space.name, p_join: data.space.join, p_signup: open.box.checked }, L.saved));
+      box.replaceChildren(open.el, res.spaces.length ? h("ul", { class: "spaces" }, res.spaces.map(w => h("li", {},
+        h("div", {}, h("b", {}, w.name, w.paused && h("small", {}, L.paused)), h("span", { class: "muted" }, linkOf(w.slug).replace(/^https?:\/\//, "")),
+          h("span", { class: "muted" }, L.spaceStats(num(w.people), num(w.tasks), num((w.bytes / 1048576).toFixed(1))))),
+        h("div", {}, h("button", { type: "button", class: "btn", onclick: () => run("todo_space_admin", { p_id: w.id, p_paused: !w.paused }, L.saved) }, w.paused ? L.resume : L.pause),
+          h("button", { type: "button", class: "icon-btn", title: L.del, "aria-label": `${w.name}: ${L.del}`, onclick: () => {
+            if (confirm(L.confirmSpace(w.name))) run("todo_space_admin", { p_id: w.id, p_delete: true }, L.deleted);
+          } }, icon("trash")))))) : h("p", { class: "muted" }, L.noSpaces),
+        h("div", { class: "field" }, h("label", {}, L.signupLink), copyRow(L.copy, linkOf("") + "#new")));
+    }
+    draw();
   }
 
   // ---------- start ----------
@@ -1481,5 +1806,9 @@
   let tick = 0;
   setInterval(() => { if (idle() && (!document.hidden || ++tick % 8 === 0)) refresh(true); }, 8000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && idle()) refresh(true); });
-  if (localStorage.getItem(TOKEN)) refresh(); else showLogin();
+  // …/#new সোজা নতুন workspace খোলার পাতায় নেয়
+  if (location.hash === "#new") {
+    history.replaceState(null, "", location.pathname + location.search);
+    loadSpace().then(got => got.signup ? showSignup() : localStorage.getItem(TOKEN) ? refresh() : showLogin());
+  } else if (localStorage.getItem(TOKEN)) refresh(); else showLogin();
 })();

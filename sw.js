@@ -43,18 +43,18 @@ self.addEventListener("push", e => e.waitUntil((async () => {
   const [title, body] = S.push[d.kind] ? S.push[d.kind](d, S) : ["Todo", ""];
   const tag = d.task || d.kind || "todo";      // একই কাজের নতুন খবর আগেরটার জায়গায় বসে
   await self.registration.showNotification(title, {
-    body, tag, renotify: true, icon: "icons/logo-192.png", badge: "icons/logo-badge.png", data: { task: d.task || null },
+    body, tag, renotify: true, icon: "icons/logo-192.png", badge: "icons/logo-badge.png", data: { task: d.task || null, space: d.space || "" },
   });
   for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "refresh" });
 })()));
 
 self.addEventListener("notificationclick", e => {
   e.notification.close();
-  const { task } = e.notification.data || {};
+  const { task, space = "" } = e.notification.data || {};
   e.waitUntil((async () => {
     const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    if (!open) return self.clients.openWindow("./" + (task ? "#task=" + task : ""));
+    if (!open) return self.clients.openWindow("./?w=" + space + (task ? "#task=" + task : ""));
     await open.focus();
-    if (task) open.postMessage({ type: "open", task });
+    if (task) open.postMessage({ type: "open", task, space });
   })());
 });
