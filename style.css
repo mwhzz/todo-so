@@ -335,6 +335,10 @@ button.who:hover { background: var(--well); }
 .push-set .actions { margin: 0; }
 
 /* না-পড়া মেসেজ */
+/* কাজের সময়ের নোট */
+.hours { display: flex; align-items: flex-start; gap: 9px; margin: 0 24px 12px; padding: 10px 14px; border: 1px solid #ecd59f; border-radius: 8px; background: #fdf5e0; color: #5c3f05; }
+.hours .icon { margin-top: 3px; }
+.hours b { font-weight: 600; }
 .inbox { margin: 0 24px 12px; border: 1px solid #cfe3d7; border-radius: 8px; overflow: hidden; background: var(--tint); }
 .mail { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 12px; text-align: left; transition: background .12s; }
 .mail + * { border-top: 1px solid #d9e9df; }
@@ -620,6 +624,7 @@ body:has(dialog.detail) #toast { bottom: calc(84px + env(safe-area-inset-bottom)
   .btn { min-height: 40px; }
 }
 @media (max-width: 600px) {
+  .hours { margin: 0 16px 10px; }
   .inbox { margin: 0 16px 10px; }
   .mail { padding: 8px 12px; }
   .mail-text { display: grid; gap: 0; line-height: 1.4; }

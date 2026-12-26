@@ -575,6 +575,8 @@
             h("button", { class: "new-pill", hidden: true, title: L.markSeen, "aria-label": L.markSeen,
               onclick: () => markSeen(data.tasks.map(t => t.id), true) }, h("b", {}), icon("check"))),
           h("button", { class: "btn primary", onclick: () => taskDialog() }, icon("plus"), L.newTask)),
+        // সাইটের মালিকের নিজের কাজের সময়, তাই শুধু মূল workspace এ
+        data.space?.home !== false && h("p", { class: "hours" }, icon("clock"), h("span", {}, h("b", {}, L.hoursTitle), " ", L.hours)),
         h("section", { class: "inbox", hidden: true, "aria-label": L.inbox, "aria-live": "polite" }),
         pushBanner(), starter(), companyBar(),
         h("nav", { class: "tabs", "aria-label": L.stagesNav }),
